@@ -1,0 +1,9 @@
+{
+  "appId": "com.smart.society.apartment",
+  "appName": "My Apartment",
+  "webDir": "dist",
+  "server": {
+    "cleartext": true,
+    "androidScheme": "http"
+  }
+}

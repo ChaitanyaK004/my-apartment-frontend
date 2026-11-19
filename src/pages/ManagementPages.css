@@ -1,0 +1,108 @@
+.management-page{max-width:1400px;margin:auto;padding:4px 0 24px;color:#edf3ff}.management-title{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px 24px;margin-bottom:15px;border:1px solid #29415f;border-radius:16px;background:linear-gradient(112deg,#142b48,#14213c 59%,#30205a)}.management-title span{color:#9f8cff;font-size:10px;font-weight:700;letter-spacing:1px}.management-title h1{font-size:25px;margin:5px 0}.management-title p,.side-heading p{font-size:12px;color:#afc0d4}.management-primary,.management-secondary,.security-emergency{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:37px;padding:0 14px;border-radius:7px;font-size:12px;font-weight:600}.management-primary{color:#fff;background:linear-gradient(105deg,#6b35d5,#4e21ad)}.management-secondary{border:1px solid #305077;background:#132841;color:#9bc9ff}.management-toast{position:fixed;z-index:50;right:25px;bottom:24px;padding:12px 15px;border:1px solid #2dcc91;border-radius:8px;background:#123a31;color:#ecfff6;font-size:12px}.community-banner,.security-hero{display:flex;align-items:center;justify-content:space-between;gap:17px;padding:18px 22px;margin-bottom:14px;border:1px solid #314c79;border-radius:14px;background:linear-gradient(100deg,#1e2360,#123c5b)}.community-banner>div{display:flex;align-items:center;gap:13px}.community-banner svg,.side-heading>svg{color:#bba7ff}.community-banner b{font-size:13px}.community-banner p{font-size:11px;color:#b9c8da;line-height:1.55}.community-banner button,.text-button{background:none;color:#8ec3ff;font-size:11px}.community-layout,.parking-layout,.security-layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(290px,.6fr);gap:14px}.community-toolbar,.parking-card,.security-card,.community-post,.side-card{border:1px solid #1c324f;border-radius:14px;background:linear-gradient(145deg,#10213a,#0d1b31)}.community-toolbar{display:flex;gap:9px;padding:12px}.community-toolbar label,.compact-search{display:flex;align-items:center;gap:8px;flex:1;padding:0 10px;border:1px solid #263a57;border-radius:8px;background:#0b192e;color:#8fa1bb}.community-toolbar input,.compact-search input{width:100%;height:37px;border:0;outline:0;background:none;color:#edf3fc;font:12px inherit}.community-toolbar>button{padding:0 12px;border-radius:7px;background:#182e50;color:#9fcaff;font-size:11px}.post-list{margin-top:12px;display:grid;gap:12px}.community-post{padding:16px}.post-head{display:flex;align-items:center;gap:10px}.member-avatar{display:grid;place-items:center;width:39px;height:39px;border-radius:12px;background:#5632b7;color:#fff;font-size:11px;font-weight:700}.post-head>div{flex:1}.post-head b,.event-item b,.side-heading h2{font-size:13px}.post-head small,.event-item small{display:block;font-size:10px;color:#94a7bd;margin-top:3px}.post-head em{padding:5px 8px;border-radius:12px;background:#193a5e;color:#82c4ff;font-size:9px;font-style:normal}.community-post>p{margin:15px 0;color:#ced8e5;font-size:12px;line-height:1.55}.community-post footer{display:flex;gap:16px;padding-top:11px;border-top:1px solid #1d2d46}.community-post footer button{display:flex;align-items:center;gap:5px;background:none;color:#9db0c8;font-size:10px}.community-side{display:grid;align-content:start;gap:14px}.side-card{padding:16px}.side-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:13px}.event-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #1d2d46}.event-item time{display:grid;place-items:center;width:38px;height:42px;border-radius:8px;background:#202665;color:#c8b9ff}.event-item time b{font-size:14px;line-height:14px}.event-item time span{font-size:8px}.groups-card>button{width:100%;display:flex;justify-content:space-between;padding:10px 0;background:none;border-bottom:1px solid #1d2d46;color:#dfe7f4;text-align:left;font-size:11px}.groups-card span{color:#8fa2ba;font-size:9px}.empty-state{padding:25px;text-align:center;color:#9aacbf;font-size:12px}.management-modal-backdrop{position:fixed;inset:0;z-index:45;display:grid;place-items:center;background:#020815bd}.management-modal{width:min(470px,calc(100% - 30px));padding:21px;border:1px solid #314b6d;border-radius:13px;background:#14243d}.modal-heading,.modal-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.modal-heading h2{font-size:19px}.modal-heading button{background:none;color:#b6c4d6}.management-modal>p{color:#aebdd0;font-size:11px;margin:8px 0}.management-modal label{display:block;margin-top:13px;color:#c5d0df;font-size:11px}.management-modal input,.management-modal select,.management-modal textarea{width:100%;margin-top:6px;border:1px solid #2d4565;border-radius:7px;background:#0b192e;color:#edf3fa;font:12px inherit}.management-modal input,.management-modal select{height:37px;padding:0 9px}.management-modal textarea{height:90px;padding:9px;resize:vertical}.modal-actions{margin-top:19px;justify-content:flex-end}.parking-stats,.security-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin-bottom:14px}.parking-stat,.security-stat{display:flex;align-items:center;gap:12px;padding:15px;border:1px solid #1c324f;border-radius:14px;background:linear-gradient(145deg,#132b48,#0d1e35)}.parking-stat>span,.security-stat>span{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#5230b5;color:#fff}.parking-stat b{font-size:21px}.parking-stat small,.security-stat small{display:block;color:#a9b8cb;font-size:10px;margin-top:3px}.parking-card{padding:17px}.availability{padding:5px 8px;border-radius:12px;background:#123d31;color:#62e1a3;font-size:10px}.parking-map{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:16px 0}.parking-map button{height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid #285070;border-radius:8px;background:#112c48;color:#79baff;font-size:9px}.parking-map button.occupied{border-color:#51313c;background:#2a202b;color:#d08491;opacity:.75}.parking-map button.selected{border-color:#8c64f1;background:#332068;color:#d8ccff;box-shadow:0 0 0 2px #7651e655}.parking-legend{display:flex;gap:15px;color:#9eb0c3;font-size:10px}.parking-legend i{display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:50%;background:#216894}.parking-legend .taken{background:#834254}.parking-legend .chosen{background:#845fe4}.parking-reserve{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:17px;padding-top:14px;border-top:1px solid #1d2d46}.parking-reserve b{font-size:12px}.parking-reserve small{display:block;color:#95a8bf;font-size:10px;margin-top:4px}.parking-help{display:flex;flex-direction:column;align-items:flex-start}.parking-help>svg{color:#9d85ff}.parking-help h2,.contact-card h2{font-size:17px;margin:14px 0 7px}.parking-help p,.contact-card p{color:#afc0d4;font-size:11px;line-height:1.55;margin-bottom:15px}.vehicles-card{margin-top:14px}.compact-search{max-width:190px;flex:none}.vehicle-row{display:grid;grid-template-columns:1.5fr .8fr .8fr auto;align-items:center;gap:10px;padding:12px 0;border-top:1px solid #1d2d46;color:#cbd8e7;font-size:11px}.vehicle-row>span:first-child{display:flex;align-items:center;gap:9px}.vehicle-icon{display:grid;place-items:center;width:33px;height:33px;border-radius:8px;background:#1b3b60;color:#7dbdff}.vehicle-row b small{display:block;color:#91a4ba;font-size:9px;font-weight:400;margin-top:3px}.vehicle-row button{background:none;color:#7fbaff;font-size:10px}.table-head{color:#8da1b9;font-size:9px;text-transform:uppercase}.success{display:inline-flex;align-items:center;gap:4px;color:#64dba0;font-style:normal;font-size:10px}.security-emergency{color:#ffd4d8;background:#5a2835}.security-hero{background:linear-gradient(105deg,#123b38,#123044 58%,#1d2560)}.security-shield{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;background:#128061;color:#d8fff2}.security-hero>div:nth-child(2){flex:1}.live-dot{color:#66e5af;font-size:9px;font-weight:700;letter-spacing:.8px}.security-hero h2{font-size:19px;margin:5px 0}.security-hero p{font-size:11px;color:#b8d5d2}.security-hero button.armed,.security-hero button.disarmed{display:flex;align-items:center;gap:6px;padding:9px 11px;border-radius:7px;color:#bffff0;background:#164f42;font-size:11px}.security-hero button.disarmed{color:#ffe1a8;background:#59431f}.security-stat{display:grid;gap:5px}.security-stat b{font-size:21px}.security-card{padding:17px}.security-activity{display:flex;align-items:center;gap:11px;padding:12px 0;border-top:1px solid #1d2d46}.security-activity>span{display:grid;place-items:center;width:35px;height:35px;border-radius:10px}.security-activity .green{background:#123d31;color:#62dfa4}.security-activity .blue{background:#143b60;color:#77bbff}.security-activity .purple{background:#39236f;color:#c2afff}.security-activity>div{flex:1}.security-activity b{font-size:11px}.security-activity small{display:block;color:#93a7bd;font-size:10px;margin-top:4px}.security-activity i{color:#62e1a3;font-size:9px;font-style:normal}.wide{width:100%;margin-top:12px}.contact-card{display:flex;flex-direction:column;align-items:flex-start}.contact-card>svg{color:#7bc0ff}.contact-card strong{font-size:16px;margin-bottom:16px}.safety-tips{display:grid;grid-template-columns:.75fr 1.25fr;gap:25px;margin-top:14px}.safety-tips h2{font-size:16px}.safety-tips p{font-size:11px;color:#aabace;margin-top:6px}.safety-tips ul{list-style:none;display:grid;gap:9px;font-size:11px;color:#cbd7e5}.safety-tips li{display:flex;align-items:center;gap:8px}.safety-tips svg{color:#64dba0;width:16px}@media(max-width:900px){.community-layout,.parking-layout,.security-layout{grid-template-columns:1fr}.parking-stats,.security-stats{grid-template-columns:repeat(2,1fr)}.safety-tips{grid-template-columns:1fr}}@media(max-width:580px){.management-title,.community-banner,.security-hero,.parking-reserve{align-items:flex-start;flex-direction:column}.management-title{padding:18px}.management-title h1{font-size:21px}.parking-map{grid-template-columns:repeat(3,1fr)}.parking-stats,.security-stats{grid-template-columns:1fr}.vehicle-row{grid-template-columns:1.4fr .7fr auto}.vehicle-row>span:nth-child(3),.table-head>span:nth-child(3){display:none}.compact-search{max-width:130px}.community-toolbar{flex-direction:column}.community-toolbar>button{height:37px}.security-hero button{width:100%}}
+
+/* ==========================================================
+   PARKING & MANAGEMENT MODALS: WHITE CALENDAR & DATE PICKER
+   ========================================================== */
+.management-modal input[type="datetime-local"],
+.management-modal input[type="date"],
+.management-modal input[type="time"],
+.parking-datetime-input,
+input[type="datetime-local"] {
+  color-scheme: dark !important;
+  color: #ffffff !important;
+  background: #0b192e !important;
+  border: 1px solid #3b82f6 !important;
+}
+
+/* Make the calendar indicator icon 100% bright white with crisp SVG */
+.management-modal input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+.management-modal input[type="date"]::-webkit-calendar-picker-indicator,
+.management-modal input[type="time"]::-webkit-calendar-picker-indicator,
+.parking-datetime-input::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  cursor: pointer !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11zM5 7V6h14v1H5z'/%3E%3C/svg%3E") !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  background-size: 18px 18px !important;
+  background-color: rgba(255, 255, 255, 0.15) !important;
+  border-radius: 6px !important;
+  padding: 4px !important;
+  filter: none !important;
+  opacity: 1 !important;
+  display: inline-block !important;
+  width: 26px !important;
+  height: 26px !important;
+  transition: background-color 0.2s ease !important;
+}
+
+.management-modal input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
+.parking-datetime-input::-webkit-calendar-picker-indicator:hover,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
+  background-color: rgba(255, 255, 255, 0.3) !important;
+}
+
+/* Make inner date/time text parts bright pure white */
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-text,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-month-field,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-day-field,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-year-field,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-hour-field,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-minute-field,
+.management-modal input[type="datetime-local"]::-webkit-datetime-edit-ampm-field,
+.parking-datetime-input::-webkit-datetime-edit,
+.parking-datetime-input::-webkit-datetime-edit-text,
+.parking-datetime-input::-webkit-datetime-edit-fields-wrapper {
+  color: #ffffff !important;
+}
+
+/* ==========================================================
+   PARKING MAP: HIGH-VISIBILITY BOOKED & AVAILABLE STATUS
+   ========================================================== */
+.parking-map button {
+  height: 72px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 3px !important;
+  position: relative !important;
+  cursor: pointer !important;
+}
+
+.parking-map button .slot-tag {
+  font-size: 8px !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.5px !important;
+  padding: 1px 5px !important;
+  border-radius: 4px !important;
+  margin-top: 2px !important;
+}
+
+.parking-map button.occupied {
+  border-color: #e11d48 !important;
+  background: linear-gradient(145deg, #2e1220, #1f0b15) !important;
+  color: #ff99ab !important;
+  opacity: 1 !important;
+}
+
+.parking-map button.occupied .slot-tag {
+  background: rgba(225, 29, 72, 0.35) !important;
+  color: #fca5a5 !important;
+}
+
+.parking-map button:not(.occupied) .slot-tag {
+  background: rgba(16, 185, 129, 0.25) !important;
+  color: #6ee7b7 !important;
+}
+
+.parking-map button.selected {
+  border-color: #a855f7 !important;
+  background: #2e1d5a !important;
+  color: #e9d5ff !important;
+  box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.45) !important;
+}
+

@@ -1,0 +1,561 @@
+import { useEffect, useState } from "react";
+import {
+  Users,
+  MessageCircleWarning,
+  Building2,
+  ShieldCheck,
+  UserCheck,
+  Wrench,
+  Megaphone,
+  CreditCard,
+  Car,
+  Clock,
+  CheckCircle2,
+  LogOut,
+} from "lucide-react";
+import StatCard from "../components/dashboard/StatCard";
+import UsageCard from "../components/dashboard/UsageCard";
+import QuickActions from "../components/dashboard/QuickActions";
+import RecentActivity from "../components/dashboard/RecentActivity";
+import OperationsPanel from "../components/dashboard/OperationsPanel";
+import apartmentImage from "../assets/apartment.png";
+import { apiRequest } from "../services/api";
+import { ROLES } from "../config/access";
+import { useNotifications } from "../context/notifications";
+
+function getGreeting(date) {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return "Good Morning";
+  if (hour >= 12 && hour < 17) return "Good Afternoon";
+  return "Good Evening";
+}
+
+export default function Dashboard({ user }) {
+  const role = user?.role || ROLES.RESIDENT;
+  const [now, setNow] = useState(() => new Date());
+  const temperature = 28;
+  const [dutyStatus, setDutyStatus] = useState("Available");
+  const [dutyToast, setDutyToast] = useState("");
+
+  const [stats, setStats] = useState({
+    residentsCount: 3,
+    openComplaintsCount: 0,
+    collectionRate: 60,
+    pendingTotal: 4350,
+    myPendingDues: 0,
+    myVisitorsCount: 0,
+    pendingVisitorsCount: 0,
+    insideVisitorsCount: 0,
+    incidentsCount: 0,
+    assignedOrdersCount: 0,
+    inProgressCount: 0,
+    completedCount: 0,
+    urgentCount: 0,
+  });
+
+  // Keep clock updated
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Fetch real data for stats
+  useEffect(() => {
+    let active = true;
+
+    const fetches = [
+      apiRequest("/complaints").catch(() => []),
+    ];
+
+    if (role === ROLES.ADMIN) {
+      fetches.push(apiRequest("/residents").catch(() => []));
+      fetches.push(apiRequest("/payments/summary").catch(() => null));
+    } else if (role === ROLES.RESIDENT) {
+      fetches.push(apiRequest("/payments").catch(() => []));
+      fetches.push(apiRequest("/visitors").catch(() => []));
+    } else if (role === ROLES.GUARD) {
+      fetches.push(apiRequest("/visitors").catch(() => []));
+      fetches.push(apiRequest("/security/incidents").catch(() => []));
+    } else if (role === ROLES.MAINTENANCE) {
+      fetches.push(apiRequest("/maintenance/summary").catch(() => null));
+    }
+
+    Promise.all(fetches).then(([complaintsData, extra1, extra2]) => {
+      if (!active) return;
+
+      const complaintsList = Array.isArray(complaintsData) ? complaintsData : [];
+      const openC = complaintsList.filter((c) => c.status !== "Resolved");
+      const inProgC = complaintsList.filter((c) => c.status === "In Progress");
+      const doneC = complaintsList.filter((c) => c.status === "Resolved");
+      const urgentC = complaintsList.filter(
+        (c) => (c.priority === "High" || c.urgency === "High") && c.status !== "Resolved"
+      );
+
+      let residentsCount = 3;
+      let collectionRate = 60;
+      let pendingTotal = 4350;
+      let myPendingDues = 0;
+      let myAwaitingApprovalDues = 0;
+      let myVisitorsCount = 0;
+      let pendingVisitorsCount = 0;
+      let insideVisitorsCount = 0;
+      let incidentsCount = 0;
+
+      if (role === ROLES.ADMIN || role?.toLowerCase() === "admin") {
+        if (Array.isArray(extra1)) residentsCount = extra1.length;
+        if (extra2 && typeof extra2 === "object") {
+          collectionRate = extra2.collectionRate ?? 60;
+          pendingTotal = extra2.pendingTotal ?? 4350;
+        }
+      } else if (role === ROLES.RESIDENT || role?.toLowerCase() === "resident") {
+        if (Array.isArray(extra1)) {
+          myPendingDues = extra1
+            .filter((p) => p.status === "Pending" || p.status === "Overdue" || p.status === "Rejected")
+            .reduce((sum, p) => sum + (p.amount || 0), 0);
+          myAwaitingApprovalDues = extra1
+            .filter((p) => p.status === "Pending Approval" || p.status === "Under Verification")
+            .reduce((sum, p) => sum + (p.amount || 0), 0);
+        }
+        if (Array.isArray(extra2)) {
+          myVisitorsCount = extra2.filter((v) => v.status === "Pending").length;
+        }
+      } else if (role === ROLES.GUARD || role?.toLowerCase() === "security guard" || role?.toLowerCase() === "guard") {
+        if (Array.isArray(extra1)) {
+          pendingVisitorsCount = extra1.filter((v) => v.status === "Pending").length;
+          insideVisitorsCount = extra1.filter(
+            (v) => v.status === "Checked In" || v.status === "Inside"
+          ).length;
+        }
+        if (Array.isArray(extra2)) {
+          incidentsCount = extra2.filter((i) => i.status !== "Resolved").length;
+        }
+      }
+
+      setStats({
+        residentsCount,
+        openComplaintsCount: openC.length,
+        collectionRate,
+        pendingTotal,
+        myPendingDues,
+        myAwaitingApprovalDues,
+        myVisitorsCount,
+        pendingVisitorsCount,
+        insideVisitorsCount,
+        incidentsCount,
+        assignedOrdersCount: openC.length,
+        inProgressCount: inProgC.length,
+        completedCount: doneC.length,
+        urgentCount: urgentC.length,
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [role]);
+
+  const handleToggleDuty = (status) => {
+    setDutyStatus(status);
+    setDutyToast(`Duty status updated to: ${status}`);
+    setTimeout(() => setDutyToast(""), 3000);
+  };
+
+  // 1. Role configurations
+  let roleBadge;
+  let welcomeSubtitle;
+  let systemStatus;
+  let quickActions;
+
+  if (role === ROLES.ADMIN) {
+    roleBadge = "🛡️ SOCIETY ADMIN · FULL MANAGEMENT";
+    welcomeSubtitle = "Full management authority for Green Valley Residency";
+    systemStatus = "Admin Management Active";
+    quickActions = [
+      {
+        title: "Manage Residents",
+        icon: Users,
+        color: "purple",
+        to: "/residents",
+      },
+      {
+        title: "All Complaints",
+        icon: MessageCircleWarning,
+        color: "green",
+        to: "/complaints",
+      },
+      {
+        title: "Financial Dues",
+        icon: CreditCard,
+        color: "orange",
+        to: "/payments",
+      },
+      {
+        title: "Publish Notice",
+        icon: Megaphone,
+        color: "blue",
+        to: "/notices",
+      },
+    ];
+  } else if (role === ROLES.GUARD) {
+    roleBadge = "🛡️ SECURITY PERSONNEL · GATE DESK";
+    welcomeSubtitle = "Main Gate Security & Visitor Operations · Green Valley";
+    systemStatus = "Gate Desk Operational";
+    quickActions = [
+      {
+        title: "Gate Visitors",
+        icon: UserCheck,
+        color: "green",
+        to: "/visitors",
+      },
+      {
+        title: "Check-Out Log",
+        icon: LogOut,
+        color: "orange",
+        to: "/visitors",
+      },
+      {
+        title: "Report Incident",
+        icon: ShieldCheck,
+        color: "purple",
+        to: "/security",
+      },
+      {
+        title: "Parking Slot",
+        icon: Car,
+        color: "blue",
+        to: "/parking",
+      },
+    ];
+  } else if (role === ROLES.MAINTENANCE) {
+    roleBadge = "🔧 MAINTENANCE TEAM · WORK ORDERS";
+    welcomeSubtitle = `Work Order Desk · Technician Status: ${dutyStatus}`;
+    systemStatus = `Duty Status: ${dutyStatus}`;
+    quickActions = [
+      {
+        title: "My Work Orders",
+        icon: Wrench,
+        color: "purple",
+        to: "/complaints",
+      },
+      {
+        title: "Set Available",
+        icon: CheckCircle2,
+        color: "green",
+        onClick: () => handleToggleDuty("Available"),
+      },
+      {
+        title: "Set Busy",
+        icon: Clock,
+        color: "orange",
+        onClick: () => handleToggleDuty("Busy on Job"),
+      },
+      {
+        title: "Staff Roster",
+        icon: Users,
+        color: "blue",
+        to: "/maintenance",
+      },
+    ];
+  } else {
+    // Resident
+    roleBadge = `🏡 RESIDENT PORTAL · FLAT ${user?.flat || "A-1203"}`;
+    welcomeSubtitle = `Home: Flat ${user?.flat || "A-1203"} · Green Valley Residency`;
+    systemStatus = "Resident Services Online";
+    quickActions = [
+      {
+        title: "Raise Complaint",
+        icon: MessageCircleWarning,
+        color: "purple",
+        to: "/complaints",
+      },
+      {
+        title: "Pay Dues",
+        icon: CreditCard,
+        color: "green",
+        to: "/payments",
+      },
+      {
+        title: "Book Facility",
+        icon: Building2,
+        color: "blue",
+        to: "/facilities",
+      },
+      {
+        title: "Invite Visitor",
+        icon: UserCheck,
+        color: "orange",
+        to: "/visitors",
+      },
+    ];
+  }
+
+  const firstName = user?.name?.trim().split(/\s+/)[0] || (role === ROLES.ADMIN ? "Admin" : "Resident");
+
+  return (
+    <div className="dashboard">
+      {dutyToast && (
+        <div
+          style={{
+            position: "fixed",
+            top: "70px",
+            right: "24px",
+            zIndex: 9999,
+            background: "#166534",
+            color: "#dcfce7",
+            padding: "10px 18px",
+            borderRadius: "8px",
+            fontSize: "13px",
+            fontWeight: 600,
+            boxShadow: "0 10px 25px rgba(0,0,0,0.4)",
+            border: "1px solid #22c55e",
+          }}
+        >
+          {dutyToast}
+        </div>
+      )}
+
+      {/* TOP SECTION: Hero + Quick Actions on Left, Stats + Usage on Right */}
+      <div className="dashboard-top">
+        <div className="dashboard-hero-column">
+          <section
+            className="welcome-section"
+            style={{ "--apartment-image": `url(${apartmentImage})` }}
+          >
+            <div>
+              <div
+                style={{
+                  display: "inline-block",
+                  background:
+                    role === ROLES.ADMIN
+                      ? "rgba(99, 102, 241, 0.3)"
+                      : role === ROLES.GUARD
+                      ? "rgba(16, 185, 129, 0.3)"
+                      : role === ROLES.MAINTENANCE
+                      ? "rgba(245, 158, 11, 0.3)"
+                      : "rgba(16, 185, 129, 0.3)",
+                  padding: "4px 12px",
+                  borderRadius: "999px",
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  letterSpacing: "0.5px",
+                  marginBottom: "10px",
+                  border: "1px solid rgba(255, 255, 255, 0.2)",
+                  color: "#fff",
+                }}
+              >
+                {roleBadge}
+              </div>
+
+              <h1>
+                {getGreeting(now)}, {firstName}!
+              </h1>
+              <p>{welcomeSubtitle}</p>
+
+              <div className="welcome-info">
+                <span>
+                  📅 {now.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                </span>
+                <span>☁️ {temperature}°C · Pleasant</span>
+                <span className="active-system">● {systemStatus}</span>
+              </div>
+            </div>
+          </section>
+
+          {/* Floats docked neatly inside the hero column bottom */}
+          <QuickActions actions={quickActions} />
+        </div>
+
+        {/* RIGHT COLUMN: 4 StatCards + 2 UsageCards */}
+        <div className="dashboard-insights">
+          <section className="stats-grid">
+            {role === ROLES.ADMIN && (
+              <>
+                <StatCard
+                  type="health"
+                  title="Society Health"
+                  value="92"
+                  subtitle="Excellent • ↑ 4%"
+                  color="green"
+                  to="/facilities"
+                />
+                <StatCard
+                  type="residents"
+                  title="Total Residents"
+                  value={stats.residentsCount}
+                  subtitle="Verified accounts"
+                  color="purple"
+                  to="/residents"
+                />
+                <StatCard
+                  type="maintenance"
+                  title="Collection Rate"
+                  value={`${stats.collectionRate}%`}
+                  subtitle={`₹${stats.pendingTotal.toLocaleString("en-IN")} pending`}
+                  color="orange"
+                  to="/payments"
+                />
+                <StatCard
+                  type="complaints"
+                  title="Open Complaints"
+                  value={stats.openComplaintsCount}
+                  subtitle={stats.openComplaintsCount ? "Needs review →" : "All resolved"}
+                  color="pink"
+                  to="/complaints"
+                />
+              </>
+            )}
+
+            {role === ROLES.RESIDENT && (
+              <>
+                <StatCard
+                  type="complaints"
+                  title="My Complaints"
+                  value={stats.openComplaintsCount}
+                  subtitle={stats.openComplaintsCount ? "In progress →" : "All resolved"}
+                  color="pink"
+                  to="/complaints"
+                />
+                <StatCard
+                  type="maintenance"
+                  title="Maintenance Due"
+                  value={
+                    stats.myPendingDues
+                      ? `₹${stats.myPendingDues.toLocaleString("en-IN")}`
+                      : stats.myAwaitingApprovalDues
+                      ? `₹${stats.myAwaitingApprovalDues.toLocaleString("en-IN")}`
+                      : "Nil"
+                  }
+                  subtitle={
+                    stats.myPendingDues
+                      ? "Pending payment"
+                      : stats.myAwaitingApprovalDues
+                      ? "Awaiting Admin approval ⏳"
+                      : "All cleared ✅"
+                  }
+                  color={stats.myPendingDues ? "orange" : stats.myAwaitingApprovalDues ? "blue" : "green"}
+                  to="/payments"
+                />
+                <StatCard
+                  type="visitors"
+                  title="Visitor Passes"
+                  value={stats.myVisitorsCount}
+                  subtitle={stats.myVisitorsCount ? "Awaiting arrival" : "Pre-approve guest"}
+                  color="purple"
+                  to="/visitors"
+                />
+                <StatCard
+                  type="facilities"
+                  title="Club & Pool"
+                  value="Available"
+                  subtitle="Book slot →"
+                  color="green"
+                  to="/facilities"
+                />
+              </>
+            )}
+
+            {role === ROLES.GUARD && (
+              <>
+                <StatCard
+                  type="visitors"
+                  title="Pending Approval"
+                  value={stats.pendingVisitorsCount}
+                  subtitle="Visitor requests"
+                  color="purple"
+                  to="/visitors"
+                />
+                <StatCard
+                  type="maintenance"
+                  title="Visitors Inside"
+                  value={stats.insideVisitorsCount}
+                  subtitle="On premises"
+                  color="orange"
+                  to="/visitors"
+                />
+                <StatCard
+                  type="security"
+                  title="Guards On Duty"
+                  value="1 / 4"
+                  subtitle="Shift operational"
+                  color="green"
+                  to="/security"
+                />
+                <StatCard
+                  type="complaints"
+                  title="Open Incidents"
+                  value={stats.incidentsCount}
+                  subtitle="Security logs"
+                  color="pink"
+                  to="/security"
+                />
+              </>
+            )}
+
+            {role === ROLES.MAINTENANCE && (
+              <>
+                <StatCard
+                  type="tasks"
+                  title="Assigned Tasks"
+                  value={stats.assignedOrdersCount}
+                  subtitle="Work orders"
+                  color="purple"
+                  to="/complaints"
+                />
+                <StatCard
+                  type="time"
+                  title="In Progress"
+                  value={stats.inProgressCount}
+                  subtitle="Under repair"
+                  color="orange"
+                  to="/complaints"
+                />
+                <StatCard
+                  type="health"
+                  title="Completed"
+                  value={stats.completedCount}
+                  subtitle="Closed tasks"
+                  color="green"
+                  to="/complaints"
+                />
+                <StatCard
+                  type="complaints"
+                  title="Urgent Priority"
+                  value={stats.urgentCount}
+                  subtitle="High attention"
+                  color="pink"
+                  to="/complaints"
+                />
+              </>
+            )}
+          </section>
+
+          {/* Resource & Operations Usage Metrics */}
+          <section className="usage-grid">
+            {role === ROLES.MAINTENANCE ? (
+              <>
+                <UsageCard title="Resolution Rate" percentage={82} description="On track this week" type="energy" />
+                <UsageCard title="Tool Inventory" percentage={94} description="Equipment ready" type="water" />
+              </>
+            ) : role === ROLES.GUARD ? (
+              <>
+                <UsageCard title="Gate Flow" percentage={76} description="Active gate traffic" type="energy" />
+                <UsageCard title="Parking Occupancy" percentage={65} description="Visitor bays open" type="water" />
+              </>
+            ) : (
+              <>
+                <UsageCard title="Energy Usage" percentage={62} description="Moderate Usage" type="energy" />
+                <UsageCard title="Water Usage" percentage={45} description="Efficient Usage" type="water" />
+              </>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* BOTTOM SECTION: Role-Tailored Activity (Notices, Bookings, Visitors/Tasks) */}
+      <RecentActivity user={user} />
+
+      {/* OPERATIONS PANEL: Security, Maintenance, and Announcements */}
+      <OperationsPanel user={user} />
+    </div>
+  );
+}

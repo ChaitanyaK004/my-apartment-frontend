@@ -1,0 +1,156 @@
+.activity-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 4px 0 30px;
+  color: #edf3ff;
+}
+
+.activity-page-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px 26px;
+  margin-bottom: 14px;
+  border: 1px solid #29415f;
+  border-radius: 16px;
+  background: linear-gradient(112deg, #142b48, #14213c 59%, #30205a);
+}
+
+.activity-page-title span {
+  color: #b6a2ff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+
+.activity-page-title h1 {
+  margin: 5px 0 4px;
+  font-size: 26px;
+}
+
+.activity-page-title p {
+  color: #afc0d4;
+  font-size: 12px;
+}
+
+.activity-title-mark {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 112px;
+  padding: 12px 14px;
+  border: 1px solid #3b4f72;
+  border-radius: 10px;
+  color: #a9c9f4;
+  background: rgba(8, 17, 28, .28);
+}
+
+.activity-title-mark svg { grid-row: span 2; }
+.activity-title-mark b { color: #fff; font-size: 17px; }
+.activity-title-mark small { color: #8fa5c4; font-size: 9px; }
+
+.activity-category-bar {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 3px 0 13px;
+  scrollbar-width: thin;
+}
+
+.activity-category-bar button {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  border: 1px solid #294565;
+  border-radius: 8px;
+  color: #a9bfdc;
+  background: #0f233d;
+  font-size: 11px;
+}
+
+.activity-category-bar button:hover,
+.activity-category-bar button.active {
+  border-color: #8468ed;
+  color: #fff;
+  background: #5037a8;
+}
+
+.activity-feed-section {
+  padding: 20px 24px 24px;
+  border: 1px solid #1c324f;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #10213a, #0d1b31);
+}
+
+.activity-feed-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #203957;
+}
+
+.activity-feed-heading h2 { font-size: 17px; }
+.activity-feed-heading p { margin-top: 4px; color: #9babc2; font-size: 11px; }
+.activity-feed-heading > span { color: #8ec3ff; font-size: 10px; }
+
+.activity-feed { position: relative; }
+
+.activity-feed-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 14px;
+  min-height: 86px;
+  padding: 18px 0;
+}
+
+.activity-feed-icon {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid currentColor;
+  border-radius: 11px;
+  background: #10213a;
+}
+
+.activity-feed-icon.payments, .activity-category.payments { color: #f0c178; }
+.activity-feed-icon.complaints, .activity-category.complaints { color: #ff9a9f; }
+.activity-feed-icon.facilities, .activity-category.facilities { color: #90b8ff; }
+.activity-feed-icon.visitors, .activity-category.visitors { color: #83dfc0; }
+.activity-feed-icon.notices, .activity-category.notices { color: #d0b4ff; }
+.activity-feed-icon.parking, .activity-category.parking { color: #f2a878; }
+
+.activity-feed-line {
+  position: absolute;
+  top: 56px;
+  bottom: -18px;
+  left: 18px;
+  width: 1px;
+  background: #31547c;
+}
+
+.activity-feed-item:last-child .activity-feed-line { display: none; }
+.activity-feed-copy { min-width: 0; }
+.activity-feed-copy > div { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.activity-category { font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.activity-feed-copy time { color: #8095b1; font-size: 10px; }
+.activity-feed-copy h3 { margin-top: 6px; color: #f5f7ff; font-size: 13px; }
+.activity-feed-copy p { margin-top: 4px; color: #a7b8d1; font-size: 11px; line-height: 1.45; }
+.activity-latest { align-self: start; padding: 4px 7px; border-radius: 5px; color: #b6a2ff; background: #2e245d; font-size: 9px; }
+.activity-empty { padding: 35px 0 15px; color: #9babc2; text-align: center; font-size: 12px; }
+
+@media (max-width: 650px) {
+  .activity-page { padding: 0 0 24px; }
+  .activity-page-title { align-items: stretch; flex-direction: column; padding: 18px 16px; border-radius: 12px; }
+  .activity-title-mark { align-self: flex-start; }
+  .activity-feed-section { padding: 16px; }
+  .activity-feed-item { grid-template-columns: 34px minmax(0, 1fr); gap: 11px; }
+  .activity-feed-icon { width: 34px; height: 34px; }
+  .activity-feed-line { left: 16px; }
+  .activity-latest { grid-column: 2; justify-self: start; margin-top: 2px; }
+}
