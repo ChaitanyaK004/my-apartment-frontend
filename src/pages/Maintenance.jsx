@@ -75,6 +75,7 @@ export default function Maintenance({ user }) {
     <header className="management-title"><div><span>MAINTENANCE TEAM</span><h1>{isStaff ? "My Work" : "Maintenance"}</h1><p>{isResident ? "Report a problem at home and follow it until it is fixed." : isStaff ? "See the jobs assigned to you, update progress and mark them completed." : "Assign requests to the right person and keep every job moving."}</p></div>
       <div className="ops-head-actions">
         <button className="management-secondary" onClick={() => { load(); notify("Refreshed."); }}><RefreshCw size={15} /> Refresh</button>
+        {isAdmin && <button className="management-secondary" onClick={() => { setTab("team"); setModal({ kind: "staff" }); }}><UserPlus size={16} /> Add team member</button>}
         {(isResident || isAdmin || isStaff) && <button className="management-primary" onClick={() => setModal({ kind: "request" })}><Plus size={16} /> {isAdmin ? "Log a request" : "New request"}</button>}
       </div>
     </header>

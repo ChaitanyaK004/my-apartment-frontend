@@ -40,15 +40,32 @@ function Visitors({ user }) {
   const isResident = role === "resident";
   const isGuardOrAdmin = role === "admin" || role === "security guard" || role === "guard" || role === "secretary";
 
-  useEffect(() => {
+  const loadVisitors = () => {
     apiRequest("/visitors")
       .then((items) => {
-        if (items.length) {
+        if (items && items.length) {
           setVisitors(items);
-          setSelected(items[0]);
+          setSelected((prev) => {
+            if (prev) {
+              const match = items.find((it) => it.id === prev.id);
+              if (match) return match;
+            }
+            return items[0];
+          });
         }
       })
-      .catch(() => notify("Using offline visitor data while the backend is unavailable."));
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadVisitors();
+    const interval = window.setInterval(loadVisitors, 6000);
+    const onFocus = () => loadVisitors();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   function notify(message) {

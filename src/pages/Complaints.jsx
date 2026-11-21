@@ -36,15 +36,32 @@ export default function Complaints({ user }) {
   const [notice, setNotice] = useState("");
   const [quick, setQuick] = useState("Water Problem");
 
-  useEffect(() => {
+  const loadComplaints = () => {
     apiRequest("/complaints")
       .then((items) => {
-        if (items.length) {
+        if (items && items.length) {
           setComplaints(items);
-          setSelected(items[0]);
+          setSelected((prev) => {
+            if (prev) {
+              const match = items.find((it) => it.id === prev.id);
+              if (match) return match;
+            }
+            return items[0];
+          });
         }
       })
-      .catch(() => notify("Using offline complaint data while backend is unavailable."));
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadComplaints();
+    const interval = window.setInterval(loadComplaints, 6000);
+    const onFocus = () => loadComplaints();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   function notify(message) {

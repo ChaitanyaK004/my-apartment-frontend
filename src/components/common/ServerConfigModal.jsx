@@ -81,6 +81,18 @@ function ServerConfigModalDialog({ onClose }) {
             <button
               type="button"
               className="quick-btn"
+              style={{ background: "#713de2", color: "#fff", fontWeight: 700 }}
+              onClick={() => {
+                const u = "https://my-apartment-backend.onrender.com/api";
+                setUrl(u);
+                handleTest(u);
+              }}
+            >
+              ☁️ Render Cloud (Permanent)
+            </button>
+            <button
+              type="button"
+              className="quick-btn"
               onClick={() => {
                 const u = "http://192.168.1.3:5001/api";
                 setUrl(u);
@@ -93,34 +105,12 @@ function ServerConfigModalDialog({ onClose }) {
               type="button"
               className="quick-btn"
               onClick={() => {
-                const u = "https://tough-lamps-yell.loca.lt/api";
-                setUrl(u);
-                handleTest(u);
-              }}
-            >
-              Cloud Tunnel (4G/5G)
-            </button>
-            <button
-              type="button"
-              className="quick-btn"
-              onClick={() => {
-                const u = "http://10.0.2.2:5001/api";
-                setUrl(u);
-                handleTest(u);
-              }}
-            >
-              Emulator (10.0.2.2)
-            </button>
-            <button
-              type="button"
-              className="quick-btn"
-              onClick={() => {
                 const u = "http://localhost:5001/api";
                 setUrl(u);
                 handleTest(u);
               }}
             >
-              PC (localhost)
+              PC (Localhost)
             </button>
           </div>
 

@@ -241,32 +241,41 @@ a {
 }
 
 .header {
-  height: 94px;
-  padding: 0 32px;
+  height: 88px;
+  padding: 0 28px;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 16px;
   position: relative;
   z-index: 40;
 }
 
+.header-left {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
 .top-tabs {
   display: flex;
+  align-items: center;
   gap: 4px;
   background: #101d34;
   padding: 5px;
   border-radius: 28px;
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 0 0 auto;
 }
 
 .tab {
-  padding: 11px 20px;
+  padding: 10px 18px;
   border-radius: 22px;
   background: transparent;
   color: #aab5c8;
   font-size: 12px;
+  white-space: nowrap;
+  text-decoration: none;
 }
 
 .tab.active {
@@ -277,8 +286,10 @@ a {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 15px;
-  margin-left: auto;
+  justify-content: flex-end;
+  gap: 14px;
+  flex: 1 1 0%;
+  min-width: 0;
   position: relative;
   z-index: 1;
 }
@@ -2206,6 +2217,46 @@ select option {
 }
 
 /* ================= RESPONSIVE ================= */
+
+@media (max-width: 1280px) {
+  .header {
+    padding: 0 20px;
+    gap: 12px;
+  }
+  .tab {
+    padding: 9px 14px;
+    font-size: 11.5px;
+  }
+  .profile-menu .profile-info small {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .header {
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .header-right {
+    gap: 9px;
+  }
+  .profile-menu .profile-info,
+  .profile-info {
+    display: none !important;
+  }
+  .profile-menu .profile {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .top-tabs {
+    gap: 3px;
+    padding: 4px;
+  }
+  .tab {
+    padding: 7px 12px;
+    font-size: 11px;
+  }
+}
 
 @media (max-width: 1100px) {
   .dashboard-top {

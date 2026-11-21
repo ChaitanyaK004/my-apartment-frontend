@@ -3,6 +3,7 @@ import { getApiUrl, apiRequest } from "../services/api";
 import { NotificationsContext } from "./notifications";
 import EmergencyAlertOverlay from "../components/common/EmergencyAlertOverlay";
 import EmergencySosModal from "../components/common/EmergencySosModal";
+import { playNotificationPing } from "../utils/emergencySound";
 
 /**
  * Loads the logged-in user's notifications from the backend and keeps them live.
@@ -21,6 +22,7 @@ export default function NotificationsProvider({ user, children }) {
 
   const toastTimer = useRef();
   const seenIds = useRef(new Set());
+  const dismissedEmergencies = useRef(new Set());
   const activeEmergencyRef = useRef(activeEmergency);
   activeEmergencyRef.current = activeEmergency;
 
@@ -48,7 +50,12 @@ export default function NotificationsProvider({ user, children }) {
           return ageMinutes < 30; // within last 30 mins
         });
 
-        if (recentEmergency && !activeEmergencyRef.current) {
+        if (
+          recentEmergency &&
+          !activeEmergencyRef.current &&
+          !dismissedEmergencies.current.has(recentEmergency.id) &&
+          !dismissedEmergencies.current.has(recentEmergency.refId)
+        ) {
           setActiveEmergency(recentEmergency);
         }
       })
@@ -60,7 +67,12 @@ export default function NotificationsProvider({ user, children }) {
     // Also check server for active unresolved emergency incident
     apiRequest("/security/emergency/active")
       .then((res) => {
-        if (res && res.active && !activeEmergencyRef.current) {
+        if (
+          res &&
+          res.active &&
+          !activeEmergencyRef.current &&
+          !dismissedEmergencies.current.has(res.active.id)
+        ) {
           setActiveEmergency({
             id: res.active.id,
             refId: res.active.id,
@@ -108,19 +120,27 @@ export default function NotificationsProvider({ user, children }) {
         window.clearTimeout(toastTimer.current);
         toastTimer.current = window.setTimeout(() => setToast(null), 6000);
       } else {
+        // Fast real-time alert for new resident requests & updates
+        playNotificationPing();
         setToast(item);
         window.clearTimeout(toastTimer.current);
-        toastTimer.current = window.setTimeout(() => setToast(null), 5000);
+        toastTimer.current = window.setTimeout(() => setToast(null), 6000);
       }
     };
 
     const onEmergencyBroadcast = (data) => {
+      if (data?.id) dismissedEmergencies.current.delete(data.id);
+      if (data?.incidentId) dismissedEmergencies.current.delete(data.incidentId);
+      if (data?.refId) dismissedEmergencies.current.delete(data.refId);
       setActiveEmergency(data);
     };
 
     const onEmergencyResolved = (data) => {
+      if (data?.id) dismissedEmergencies.current.delete(data.id);
+      if (data?.incidentId) dismissedEmergencies.current.delete(data.incidentId);
+      if (data?.refId) dismissedEmergencies.current.delete(data.refId);
       setActiveEmergency((curr) => {
-        if (curr && (curr.id === data.id || curr.refId === data.id)) {
+        if (curr && (curr.id === data.id || curr.refId === data.id || curr.incidentId === data.id)) {
           return null;
         }
         return curr;
@@ -182,7 +202,7 @@ export default function NotificationsProvider({ user, children }) {
 
     refresh();
     connect();
-    const poll = window.setInterval(refresh, 8000);
+    const poll = window.setInterval(refresh, 5000);
     const onFocus = () => refresh();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -296,7 +316,13 @@ export default function NotificationsProvider({ user, children }) {
           alert={activeEmergency}
           onClose={() => {
             if (activeEmergency?.id) {
+              dismissedEmergencies.current.add(activeEmergency.id);
               markRead(activeEmergency.id);
+            }
+            if (activeEmergency?.refId) {
+              dismissedEmergencies.current.add(activeEmergency.refId);
+              const match = items.find((n) => n.refId === activeEmergency.refId || n.id === activeEmergency.refId);
+              if (match) markRead(match.id);
             }
             setActiveEmergency(null);
           }}

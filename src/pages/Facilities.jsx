@@ -165,6 +165,13 @@ export default function Facilities({ user }) {
 
   useEffect(() => {
     loadBookings();
+    const interval = window.setInterval(loadBookings, 6000);
+    const onFocus = () => loadBookings();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   const openBookingModal = (facility) => {

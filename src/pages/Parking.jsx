@@ -16,8 +16,19 @@ export default function Parking({ user }) {
 
   const toast = (message) => { setNotice(message); window.setTimeout(() => setNotice(""), 2800); };
 
+  const loadParking = () => {
+    apiRequest("/parking").then(setReservations).catch(() => {});
+  };
+
   useEffect(() => {
-    apiRequest("/parking").then(setReservations).catch(() => toast("Backend is not reachable. Start it with: npm run dev (in the backend folder)."));
+    loadParking();
+    const interval = window.setInterval(loadParking, 6000);
+    const onFocus = () => loadParking();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(t); }, []);

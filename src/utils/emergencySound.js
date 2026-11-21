@@ -96,3 +96,37 @@ export function stopEmergencySiren() {
 export function isEmergencySirenPlaying() {
   return isPlaying;
 }
+
+/**
+ * Pleasant, crisp chime for incoming requests & normal notifications.
+ * Uses Web Audio API without any external assets.
+ */
+export function playNotificationPing() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    const ctx = new AudioContextClass();
+    if (ctx.state === "suspended") ctx.resume();
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    const now = ctx.currentTime;
+    // Pleasant melodic chime (880Hz -> 1320Hz, A5 to E6)
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1320, now + 0.12);
+
+    gain.gain.setValueAtTime(0.25, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.36);
+    setTimeout(() => {
+      try { ctx.close(); } catch {}
+    }, 450);
+  } catch {}
+}

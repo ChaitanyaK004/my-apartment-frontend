@@ -1,15 +1,18 @@
+export const DEFAULT_API_URL = "https://my-apartment-backend.onrender.com/api";
+
 export function getApiUrl() {
-  if (typeof window === "undefined") return "http://localhost:5001/api";
+  if (typeof window === "undefined") return DEFAULT_API_URL;
   let saved = localStorage.getItem("smartSocietyApiUrl");
   if (saved && saved.trim()) {
-    // Automatically migrate legacy port 5000 to active port 5001
-    if (saved.includes(":5000")) {
-      saved = saved.replace(":5000", ":5001");
-      localStorage.setItem("smartSocietyApiUrl", saved);
-    }
-    // Automatically migrate legacy 192.168.1.10 to active 192.168.1.3
-    if (saved.includes("192.168.1.10")) {
-      saved = saved.replace("192.168.1.10", "192.168.1.3");
+    // Automatically migrate legacy local addresses (localhost, 192.168, 127.0.0.1, loca.lt) to permanent Render backend
+    if (
+      saved.includes("localhost") ||
+      saved.includes("127.0.0.1") ||
+      saved.includes("192.168.") ||
+      saved.includes("loca.lt") ||
+      saved.includes("10.0.2.2")
+    ) {
+      saved = DEFAULT_API_URL;
       localStorage.setItem("smartSocietyApiUrl", saved);
     }
     let clean = saved.trim().replace(/\/+$/, "");
@@ -24,19 +27,7 @@ export function getApiUrl() {
     return clean.endsWith("/api") ? clean : `${clean}/api`;
   }
   
-  // Detect Capacitor Android Native
-  const isAndroidNative =
-    typeof window !== "undefined" &&
-    (window.Capacitor?.isNativePlatform?.() ||
-      window.location.protocol === "capacitor:" ||
-      (window.location.hostname === "localhost" && /Android/i.test(navigator.userAgent)));
-
-  if (isAndroidNative) {
-    return "http://192.168.1.3:5001/api";
-  }
-
-  const hostname = window.location.hostname || "localhost";
-  return `http://${hostname}:5001/api`;
+  return DEFAULT_API_URL;
 }
 
 export const API_URL = getApiUrl();

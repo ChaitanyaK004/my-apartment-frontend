@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
-import { BadgeCheck, Building2, ChevronDown, Download, Eye, FileText, HeartHandshake, Mail, MapPin, Pencil, Phone, Plus, Search, Trash2, Users, UserRound, WalletCards, X } from "lucide-react";
+import { BadgeCheck, Building2, ChevronDown, Download, Eye, FileText, HeartHandshake, Mail, MapPin, Pencil, Phone, Plus, Search, Trash2, Users, UserRound, WalletCards } from "lucide-react";
+import Modal from "../components/common/Modal";
+import { Field, Toast } from "../components/common/Ops";
+import useToast from "../utils/useToast";
+import useSubmit from "../utils/useSubmit";
 
 const seedResidents = [
   { initials: "AM", name: "Arjun Mehta", flat: "A-1203", wing: "A Wing", mobile: "+91 98765 43210", email: "arjun@myapartment.com", type: "Owner", status: "Active", date: "15 Jan 2025", color: "orange" },
@@ -85,22 +89,17 @@ export default function Residents() {
   const [selected, setSelected] = useState(seedResidents[0]);
   const [showAdd, setShowAdd] = useState(false);
   const [editingResident, setEditingResident] = useState(null);
-  const [notice, setNotice] = useState("");
-
-  const notify = (message) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(""), 2800);
-  };
+  const [toast, notify] = useToast();
 
   useEffect(() => {
     apiRequest("/residents")
       .then((items) => {
-        if (items.length) {
+        if (items?.length) {
           setResidents(items);
           setSelected((prev) => items.find((x) => x.id === prev?.id) || items[0]);
         }
       })
-      .catch(() => notify("Using offline resident data while the backend is unavailable."));
+      .catch(() => notify("Using offline resident data while the backend is unavailable.", "error"));
   }, []);
 
   const filtered = useMemo(
@@ -115,53 +114,53 @@ export default function Residents() {
     [residents, search, wing, type, status]
   );
 
-  const addResident = async (e) => {
-    e.preventDefault();
-    const d = new FormData(e.currentTarget);
-    try {
-      const item = await apiRequest("/residents", {
-        method: "POST",
-        body: JSON.stringify({
-          name: d.get("name"),
-          flat: d.get("flat"),
-          residenceName: d.get("residenceName"),
-          mobile: d.get("mobile"),
-          email: d.get("email"),
-          type: d.get("type"),
-        }),
-      });
-      setResidents((list) => [item, ...list]);
-      setSelected(item);
-      setShowAdd(false);
-      notify("Resident saved to the database.");
-    } catch (err) {
-      notify(err.message);
+  const handleAddResident = async (d) => {
+    const body = {
+      name: d.name,
+      flat: d.flat,
+      wing: d.wing || (d.flat ? `${d.flat[0]} Wing` : undefined),
+      residenceName: d.residenceName || "Green Valley",
+      mobile: d.mobile,
+      email: d.email,
+      type: d.type || "Owner",
+    };
+    if (d.username) {
+      body.login = {
+        username: d.username,
+        password: d.password,
+        email: d.email,
+      };
     }
+    const item = await apiRequest("/residents", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    setResidents((list) => [item, ...list]);
+    setSelected(item);
+    setShowAdd(false);
+    notify(`${item.name} added to the directory.`);
   };
 
-  const editResident = async (e) => {
-    e.preventDefault();
+  const handleEditResident = async (d) => {
     if (!editingResident) return;
-    const d = new FormData(e.currentTarget);
-    try {
-      const updated = await apiRequest(`/residents/${editingResident.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          name: d.get("name"),
-          flat: d.get("flat"),
-          mobile: d.get("mobile"),
-          email: d.get("email"),
-          type: d.get("type"),
-          status: d.get("status"),
-        }),
-      });
-      setResidents((list) => list.map((r) => (r.id === updated.id ? updated : r)));
-      if (selected.id === updated.id) setSelected(updated);
-      setEditingResident(null);
-      notify("Resident details updated.");
-    } catch (err) {
-      notify(err.message);
-    }
+    const body = {
+      name: d.name,
+      flat: d.flat,
+      wing: d.wing || (d.flat ? `${d.flat[0]} Wing` : undefined),
+      residenceName: d.residenceName,
+      mobile: d.mobile,
+      email: d.email,
+      type: d.type,
+      status: d.status,
+    };
+    const updated = await apiRequest(`/residents/${editingResident.id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    setResidents((list) => list.map((r) => (r.id === updated.id ? updated : r)));
+    if (selected?.id === updated.id) setSelected(updated);
+    setEditingResident(null);
+    notify("Resident details updated.");
   };
 
   const deleteResident = async (r) => {
@@ -169,10 +168,10 @@ export default function Residents() {
     try {
       await apiRequest(`/residents/${r.id}`, { method: "DELETE" });
       setResidents((list) => list.filter((x) => x.id !== r.id));
-      if (selected.id === r.id) setSelected(residents.find((x) => x.id !== r.id) || null);
+      if (selected?.id === r.id) setSelected(residents.find((x) => x.id !== r.id) || null);
       notify(`${r.name} removed successfully.`);
     } catch (err) {
-      notify(err.message);
+      notify(err.message, "error");
     }
   };
 
@@ -209,11 +208,7 @@ export default function Residents() {
 
   return (
     <div className="residents-page">
-      {notice && (
-        <div className="resident-notice" role="status">
-          {notice}
-        </div>
-      )}
+      <Toast toast={toast} />
       <div className="resident-page-title">
         <div>
           <h1>Residents Management</h1>
@@ -390,95 +385,117 @@ export default function Residents() {
       </div>
 
       {showAdd && (
-        <div className="resident-modal-backdrop" onClick={() => setShowAdd(false)}>
-          <form className="resident-modal" onClick={(e) => e.stopPropagation()} onSubmit={addResident}>
-            <h2>Add New Resident</h2>
-            <p>Enter the resident details to create a new profile.</p>
-            <label>
-              Full name
-              <input name="name" required placeholder="e.g. Anjali Kapoor" />
-            </label>
-            <label>
-              Residence name
-              <input name="residenceName" defaultValue="Green Valley" />
-            </label>
-            <label>
-              Flat number
-              <input name="flat" required placeholder="e.g. B-504" />
-            </label>
-            <label>
-              Mobile
-              <input name="mobile" placeholder="+91 98765 43210" />
-            </label>
-            <label>
-              Email
-              <input name="email" type="email" placeholder="name@gmail.com" />
-            </label>
-            <label>
-              Type
-              <select name="type">
-                <option>Owner</option>
-                <option>Tenant</option>
-              </select>
-            </label>
-            <div className="modal-actions">
-              <button type="button" onClick={() => setShowAdd(false)}>
-                Cancel
-              </button>
-              <button className="resident-primary">Save Resident</button>
-            </div>
-          </form>
-        </div>
+        <ResidentForm
+          onClose={() => setShowAdd(false)}
+          onSave={handleAddResident}
+          onError={(err) => notify(err.message, "error")}
+        />
       )}
 
       {editingResident && (
-        <div className="resident-modal-backdrop" onClick={() => setEditingResident(null)}>
-          <form className="resident-modal" onClick={(e) => e.stopPropagation()} onSubmit={editResident}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h2>Edit Resident</h2>
-              <button type="button" onClick={() => setEditingResident(null)}>
-                <X size={18} />
-              </button>
-            </div>
-            <label>
-              Full name
-              <input name="name" defaultValue={editingResident.name} required />
-            </label>
-            <label>
-              Flat number
-              <input name="flat" defaultValue={editingResident.flat} required />
-            </label>
-            <label>
-              Mobile
-              <input name="mobile" defaultValue={editingResident.mobile} />
-            </label>
-            <label>
-              Email
-              <input name="email" type="email" defaultValue={editingResident.email} />
-            </label>
-            <label>
-              Type
-              <select name="type" defaultValue={editingResident.type}>
-                <option>Owner</option>
-                <option>Tenant</option>
-              </select>
-            </label>
-            <label>
-              Status
-              <select name="status" defaultValue={editingResident.status}>
-                <option>Active</option>
-                <option>Inactive</option>
-              </select>
-            </label>
-            <div className="modal-actions">
-              <button type="button" onClick={() => setEditingResident(null)}>
-                Cancel
-              </button>
-              <button className="resident-primary">Save Changes</button>
-            </div>
-          </form>
-        </div>
+        <ResidentForm
+          resident={editingResident}
+          onClose={() => setEditingResident(null)}
+          onSave={handleEditResident}
+          onError={(err) => notify(err.message, "error")}
+        />
       )}
     </div>
+  );
+}
+
+function ResidentForm({ resident, onClose, onSave, onError }) {
+  const [busy, run] = useSubmit(onError);
+  const isEdit = Boolean(resident);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.currentTarget));
+    run(() => onSave(d));
+  };
+
+  return (
+    <Modal
+      title={isEdit ? `Edit Resident: ${resident.name}` : "Add New Resident"}
+      subtitle={
+        isEdit
+          ? `Update profile information for flat ${resident.flat}.`
+          : "Enter resident details to register them in the society directory."
+      }
+      onClose={onClose}
+      wide
+    >
+      <form className="ops-form" onSubmit={handleSubmit}>
+        <div className="ops-grid">
+          <Field label="Full name *">
+            <input name="name" required defaultValue={resident?.name} placeholder="e.g. Anjali Kapoor" />
+          </Field>
+          <Field label="Flat number *">
+            <input name="flat" required defaultValue={resident?.flat} placeholder="e.g. B-504" />
+          </Field>
+          <Field label="Wing">
+            <select name="wing" defaultValue={resident?.wing || "A Wing"}>
+              <option value="A Wing">A Wing</option>
+              <option value="B Wing">B Wing</option>
+              <option value="C Wing">C Wing</option>
+              <option value="D Wing">D Wing</option>
+            </select>
+          </Field>
+          <Field label="Residence name">
+            <input name="residenceName" defaultValue={resident?.residenceName || "Green Valley"} />
+          </Field>
+          <Field label="Mobile number">
+            <input name="mobile" defaultValue={resident?.mobile} placeholder="+91 98765 43210" />
+          </Field>
+          <Field label="Email address">
+            <input name="email" type="email" defaultValue={resident?.email} placeholder="name@gmail.com" />
+          </Field>
+          <Field label="Resident type">
+            <select name="type" defaultValue={resident?.type || "Owner"}>
+              <option value="Owner">Owner</option>
+              <option value="Tenant">Tenant</option>
+            </select>
+          </Field>
+          {isEdit && (
+            <Field label="Status">
+              <select name="status" defaultValue={resident?.status || "Active"}>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </Field>
+          )}
+        </div>
+
+        {!isEdit && (
+          <fieldset className="ops-fieldset">
+            <legend>Portal Login Account (optional)</legend>
+            <p>Create a Resident login account so they can sign in to the portal and app.</p>
+            <div className="ops-grid">
+              <Field label="Username">
+                <input name="username" placeholder="e.g. anjali.k" pattern="[A-Za-z0-9._\-]{3,30}" />
+              </Field>
+              <Field label="Password" hint="At least 8 characters">
+                <input name="password" type="password" minLength={8} placeholder="Min 8 characters" autoComplete="new-password" />
+              </Field>
+            </div>
+          </fieldset>
+        )}
+
+        {isEdit && resident?.username && (
+          <p className="ops-note">
+            Linked login account: <b>@{resident.username}</b>
+          </p>
+        )}
+
+        <div className="ops-form-actions">
+          <button type="button" className="management-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="management-primary" type="submit" disabled={busy}>
+            {busy ? "Saving…" : isEdit ? "Save Changes" : "Save Resident"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

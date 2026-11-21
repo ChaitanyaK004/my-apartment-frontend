@@ -63,94 +63,103 @@ export default function Dashboard({ user }) {
   useEffect(() => {
     let active = true;
 
-    const fetches = [
-      apiRequest("/complaints").catch(() => []),
-    ];
+    const fetchStats = () => {
+      const fetches = [
+        apiRequest("/complaints").catch(() => []),
+      ];
 
-    if (role === ROLES.ADMIN) {
-      fetches.push(apiRequest("/residents").catch(() => []));
-      fetches.push(apiRequest("/payments/summary").catch(() => null));
-    } else if (role === ROLES.RESIDENT) {
-      fetches.push(apiRequest("/payments").catch(() => []));
-      fetches.push(apiRequest("/visitors").catch(() => []));
-    } else if (role === ROLES.GUARD) {
-      fetches.push(apiRequest("/visitors").catch(() => []));
-      fetches.push(apiRequest("/security/incidents").catch(() => []));
-    } else if (role === ROLES.MAINTENANCE) {
-      fetches.push(apiRequest("/maintenance/summary").catch(() => null));
-    }
-
-    Promise.all(fetches).then(([complaintsData, extra1, extra2]) => {
-      if (!active) return;
-
-      const complaintsList = Array.isArray(complaintsData) ? complaintsData : [];
-      const openC = complaintsList.filter((c) => c.status !== "Resolved");
-      const inProgC = complaintsList.filter((c) => c.status === "In Progress");
-      const doneC = complaintsList.filter((c) => c.status === "Resolved");
-      const urgentC = complaintsList.filter(
-        (c) => (c.priority === "High" || c.urgency === "High") && c.status !== "Resolved"
-      );
-
-      let residentsCount = 3;
-      let collectionRate = 60;
-      let pendingTotal = 4350;
-      let myPendingDues = 0;
-      let myAwaitingApprovalDues = 0;
-      let myVisitorsCount = 0;
-      let pendingVisitorsCount = 0;
-      let insideVisitorsCount = 0;
-      let incidentsCount = 0;
-
-      if (role === ROLES.ADMIN || role?.toLowerCase() === "admin") {
-        if (Array.isArray(extra1)) residentsCount = extra1.length;
-        if (extra2 && typeof extra2 === "object") {
-          collectionRate = extra2.collectionRate ?? 60;
-          pendingTotal = extra2.pendingTotal ?? 4350;
-        }
-      } else if (role === ROLES.RESIDENT || role?.toLowerCase() === "resident") {
-        if (Array.isArray(extra1)) {
-          myPendingDues = extra1
-            .filter((p) => p.status === "Pending" || p.status === "Overdue" || p.status === "Rejected")
-            .reduce((sum, p) => sum + (p.amount || 0), 0);
-          myAwaitingApprovalDues = extra1
-            .filter((p) => p.status === "Pending Approval" || p.status === "Under Verification")
-            .reduce((sum, p) => sum + (p.amount || 0), 0);
-        }
-        if (Array.isArray(extra2)) {
-          myVisitorsCount = extra2.filter((v) => v.status === "Pending").length;
-        }
-      } else if (role === ROLES.GUARD || role?.toLowerCase() === "security guard" || role?.toLowerCase() === "guard") {
-        if (Array.isArray(extra1)) {
-          pendingVisitorsCount = extra1.filter((v) => v.status === "Pending").length;
-          insideVisitorsCount = extra1.filter(
-            (v) => v.status === "Checked In" || v.status === "Inside"
-          ).length;
-        }
-        if (Array.isArray(extra2)) {
-          incidentsCount = extra2.filter((i) => i.status !== "Resolved").length;
-        }
+      if (role === ROLES.ADMIN) {
+        fetches.push(apiRequest("/residents").catch(() => []));
+        fetches.push(apiRequest("/payments/summary").catch(() => null));
+      } else if (role === ROLES.RESIDENT) {
+        fetches.push(apiRequest("/payments").catch(() => []));
+        fetches.push(apiRequest("/visitors").catch(() => []));
+      } else if (role === ROLES.GUARD) {
+        fetches.push(apiRequest("/visitors").catch(() => []));
+        fetches.push(apiRequest("/security/incidents").catch(() => []));
+      } else if (role === ROLES.MAINTENANCE) {
+        fetches.push(apiRequest("/maintenance/summary").catch(() => null));
       }
 
-      setStats({
-        residentsCount,
-        openComplaintsCount: openC.length,
-        collectionRate,
-        pendingTotal,
-        myPendingDues,
-        myAwaitingApprovalDues,
-        myVisitorsCount,
-        pendingVisitorsCount,
-        insideVisitorsCount,
-        incidentsCount,
-        assignedOrdersCount: openC.length,
-        inProgressCount: inProgC.length,
-        completedCount: doneC.length,
-        urgentCount: urgentC.length,
+      Promise.all(fetches).then(([complaintsData, extra1, extra2]) => {
+        if (!active) return;
+
+        const complaintsList = Array.isArray(complaintsData) ? complaintsData : [];
+        const openC = complaintsList.filter((c) => c.status !== "Resolved");
+        const inProgC = complaintsList.filter((c) => c.status === "In Progress");
+        const doneC = complaintsList.filter((c) => c.status === "Resolved");
+        const urgentC = complaintsList.filter(
+          (c) => (c.priority === "High" || c.urgency === "High") && c.status !== "Resolved"
+        );
+
+        let residentsCount = 3;
+        let collectionRate = 60;
+        let pendingTotal = 4350;
+        let myPendingDues = 0;
+        let myAwaitingApprovalDues = 0;
+        let myVisitorsCount = 0;
+        let pendingVisitorsCount = 0;
+        let insideVisitorsCount = 0;
+        let incidentsCount = 0;
+
+        if (role === ROLES.ADMIN || role?.toLowerCase() === "admin") {
+          if (Array.isArray(extra1)) residentsCount = extra1.length;
+          if (extra2 && typeof extra2 === "object") {
+            collectionRate = extra2.collectionRate ?? 60;
+            pendingTotal = extra2.pendingTotal ?? 4350;
+          }
+        } else if (role === ROLES.RESIDENT || role?.toLowerCase() === "resident") {
+          if (Array.isArray(extra1)) {
+            myPendingDues = extra1
+              .filter((p) => p.status === "Pending" || p.status === "Overdue" || p.status === "Rejected")
+              .reduce((sum, p) => sum + (p.amount || 0), 0);
+            myAwaitingApprovalDues = extra1
+              .filter((p) => p.status === "Pending Approval" || p.status === "Under Verification")
+              .reduce((sum, p) => sum + (p.amount || 0), 0);
+          }
+          if (Array.isArray(extra2)) {
+            myVisitorsCount = extra2.filter((v) => v.status === "Pending").length;
+          }
+        } else if (role === ROLES.GUARD || role?.toLowerCase() === "security guard" || role?.toLowerCase() === "guard") {
+          if (Array.isArray(extra1)) {
+            pendingVisitorsCount = extra1.filter((v) => v.status === "Pending").length;
+            insideVisitorsCount = extra1.filter(
+              (v) => v.status === "Checked In" || v.status === "Inside"
+            ).length;
+          }
+          if (Array.isArray(extra2)) {
+            incidentsCount = extra2.filter((i) => i.status !== "Resolved").length;
+          }
+        }
+
+        setStats({
+          residentsCount,
+          openComplaintsCount: openC.length,
+          collectionRate,
+          pendingTotal,
+          myPendingDues,
+          myAwaitingApprovalDues,
+          myVisitorsCount,
+          pendingVisitorsCount,
+          insideVisitorsCount,
+          incidentsCount,
+          assignedOrdersCount: openC.length,
+          inProgressCount: inProgC.length,
+          completedCount: doneC.length,
+          urgentCount: urgentC.length,
+        });
       });
-    });
+    };
+
+    fetchStats();
+    const interval = window.setInterval(fetchStats, 8000);
+    const onFocus = () => fetchStats();
+    window.addEventListener("focus", onFocus);
 
     return () => {
       active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
     };
   }, [role]);
 

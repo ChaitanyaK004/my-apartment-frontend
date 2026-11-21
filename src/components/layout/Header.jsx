@@ -30,7 +30,11 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
   const openNotification = (item) => {
     markRead(item.id);
     setShowNotifications(false);
-    navigate(item.link || "/notifications");
+    if (item.link && canOpen(user?.role, item.link)) {
+      navigate(item.link);
+    } else {
+      navigate("/notifications");
+    }
   };
 
   useEffect(() => {
@@ -50,22 +54,24 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
 
       <header className="header">
 
-        <div className="mobile-brand">
-          <button
-            className="mobile-menu-button"
-            aria-label={isMobileNavOpen ? "Close navigation" : "Open navigation"}
-            aria-expanded={isMobileNavOpen}
-            onClick={onMobileNavToggle}
-          >
-            {isMobileNavOpen ? <X size={28} /> : <Menu size={28} />}
-          </button>
-          <div className="mobile-brand-icon">
-            <Building2 size={24} />
-          </div>
-          <div className="mobile-brand-copy">
-            <strong>My</strong>
-            <strong>Apartment</strong>
-            <small>Better Living. Together.</small>
+        <div className="header-left">
+          <div className="mobile-brand">
+            <button
+              className="mobile-menu-button"
+              aria-label={isMobileNavOpen ? "Close navigation" : "Open navigation"}
+              aria-expanded={isMobileNavOpen}
+              onClick={onMobileNavToggle}
+            >
+              {isMobileNavOpen ? <X size={28} /> : <Menu size={28} />}
+            </button>
+            <div className="mobile-brand-icon">
+              <Building2 size={24} />
+            </div>
+            <div className="mobile-brand-copy">
+              <strong>My</strong>
+              <strong>Apartment</strong>
+              <small>Better Living. Together.</small>
+            </div>
           </div>
         </div>
 
@@ -484,10 +490,10 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
 
 
         /* =====================================================
-           MOBILE
+           RESPONSIVE COMPACT RATIO
         ===================================================== */
 
-        @media (max-width: 650px) {
+        @media (max-width: 1080px) {
 
           .profile-menu .profile-info {
             display: none;
@@ -495,6 +501,7 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
 
           .profile-menu .profile {
             gap: 4px;
+            padding: 4px 6px;
           }
 
           .profile-dropdown {

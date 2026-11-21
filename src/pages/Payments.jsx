@@ -121,6 +121,13 @@ export default function Payments({ user }) {
 
   useEffect(() => {
     loadPayments();
+    const interval = window.setInterval(loadPayments, 6000);
+    const onFocus = () => loadPayments();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   const visible = useMemo(
