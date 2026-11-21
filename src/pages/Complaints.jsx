@@ -216,7 +216,23 @@ export default function Complaints({ user }) {
                   <small>{c.date}</small>
                 </span>
                 <span>
-                  <em className={`complaint-tag ${cls(c.status)}`}>{c.status}</em>
+                  <em
+                    className={`complaint-tag ${cls(c.status)}`}
+                    title={
+                      c.status === "Resolved"
+                        ? "Resolved complaints auto-archive 7 days after resolution"
+                        : "Unresolved complaint: stored permanently in database"
+                    }
+                  >
+                    {c.status}
+                    {c.status === "Resolved" && (
+                      <small style={{ display: "block", fontSize: "9px", opacity: 0.85 }}>
+                        {c.resolvedAt
+                          ? `${Math.max(0, 7 - Math.floor((Date.now() - new Date(c.resolvedAt).getTime()) / 86400000))}d left`
+                          : "7d retention"}
+                      </small>
+                    )}
+                  </em>
                   <i className={`priority ${c.priority.toLowerCase()}`}>{c.priority}</i>
                 </span>
               </button>
@@ -236,7 +252,23 @@ export default function Complaints({ user }) {
             </button>
           </div>
           <div className="detail-chips">
-            <em className={`complaint-tag ${cls(activeSelected.status)}`}>{activeSelected.status}</em>
+            <em
+              className={`complaint-tag ${cls(activeSelected.status)}`}
+              title={
+                activeSelected.status === "Resolved"
+                  ? "Resolved complaints auto-archive 7 days after resolution"
+                  : "Unresolved complaint: remains permanently in database"
+              }
+            >
+              {activeSelected.status}
+              {activeSelected.status === "Resolved" && (
+                <span style={{ marginLeft: "6px", fontSize: "11px", opacity: 0.9 }}>
+                  ({activeSelected.resolvedAt
+                    ? `${Math.max(0, 7 - Math.floor((Date.now() - new Date(activeSelected.resolvedAt).getTime()) / 86400000))} days remaining`
+                    : "clears in 7 days"})
+                </span>
+              )}
+            </em>
             <i className={`priority ${activeSelected.priority?.toLowerCase()}`}>{activeSelected.priority} Priority</i>
           </div>
           <p className="detail-description">{activeSelected.description}</p>
