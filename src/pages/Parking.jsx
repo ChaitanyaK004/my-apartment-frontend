@@ -93,7 +93,54 @@ export default function Parking({ user }) {
     const onVisible = () => {
       if (typeof document !== "undefined" && !document.hidden) loadParking();
     };
-    const onParkingUpdated = () => loadParking();
+    const onParkingUpdated = (event) => {
+      const patch = event?.detail;
+      if (patch?.slot && patch?.status) {
+        const cleanSlot = String(patch.slot).trim().split(" ")[0].toUpperCase();
+        setReservations((list) => {
+          let next;
+          if (patch.action === "deleted" || patch.status === "Deleted") {
+            next = list.filter((x) => x.id !== patch.id);
+          } else if (patch.id && list.some((x) => x.id === patch.id)) {
+            next = list.map((x) =>
+              x.id === patch.id
+                ? {
+                    ...x,
+                    status: patch.status,
+                    isCurrentlyOccupied: Boolean(patch.isCurrentlyOccupied),
+                  }
+                : x
+            );
+          } else if (patch.status === "Active") {
+            const tempIdx = list.findIndex((x) => String(x.id).startsWith("temp-") && String(x.slot || "").toUpperCase() === cleanSlot);
+            if (tempIdx >= 0) {
+              next = list.map((x, idx) => (idx === tempIdx ? { ...x, id: patch.id || x.id } : x));
+            } else {
+              next = [
+                {
+                  id: patch.id || `sse-${cleanSlot}-${Date.now()}`,
+                  slot: cleanSlot,
+                  status: "Active",
+                  isCurrentlyOccupied: true,
+                  isOwn: false,
+                  residentName: "Resident",
+                  flat: "Reserved",
+                  vehicleNumber: "",
+                  type: "Resident Reserved",
+                },
+                ...list,
+              ];
+            }
+          } else {
+            next = list;
+          }
+          setCachedData("parking_reservations", next);
+          return next;
+        });
+        setNow(Date.now());
+      }
+      loadParking();
+    };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("parking:updated", onParkingUpdated);
@@ -154,48 +201,113 @@ export default function Parking({ user }) {
       toast("Please enter a valid vehicle number (e.g. MH 01 AB 1000)");
       return;
     }
+
+    const chosenSlot = String(d.get("slot") || selected || "").trim().split(" ")[0].toUpperCase();
+    const fromDate = new Date(d.get("fromTime"));
+    const toDate = new Date(d.get("toTime"));
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || toDate <= fromDate) {
+      toast("End time must be after start time");
+      return;
+    }
+    const fromIso = fromDate.toISOString();
+    const toIso = toDate.toISOString();
+    const bookingType = d.get("type") || "Resident Reserved";
+    const tempId = `temp-${Date.now()}`;
+    const optimisticItem = {
+      id: tempId,
+      type: bookingType,
+      residentName: currentUser?.name || d.get("residentName") || "Resident",
+      flat: currentUser?.flat || d.get("flat") || "Society",
+      vehicleNumber: cleanVehicle,
+      slot: chosenSlot,
+      fromTime: fromIso,
+      toTime: toIso,
+      status: "Active",
+      isOwn: true,
+      isCurrentlyOccupied: true,
+    };
+
+    // Instant optimistic UI update (0ms perceived delay)
+    setReservations((list) => {
+      const next = [optimisticItem, ...list];
+      setCachedData("parking_reservations", next);
+      return next;
+    });
+    setNow(Date.now());
+    if (chosenSlot) setSelected(chosenSlot);
+    setShowForm(false);
+    setVehicleNumber("");
+    toast(`Slot ${chosenSlot} reserved successfully.`);
+
     try {
       const item = await apiRequest("/parking", {
         method: "POST",
         body: JSON.stringify({
-          type: d.get("type"),
-          residentName: currentUser?.name || d.get("residentName"),
-          flat: currentUser?.flat || d.get("flat"),
+          type: bookingType,
+          residentName: optimisticItem.residentName,
+          flat: optimisticItem.flat,
           vehicleNumber: cleanVehicle,
-          slot: d.get("slot"),
-          fromTime: new Date(d.get("fromTime")).toISOString(),
-          toTime: new Date(d.get("toTime")).toISOString(),
+          slot: chosenSlot,
+          fromTime: fromIso,
+          toTime: toIso,
         }),
       });
-      const bookedSlot = String(item?.slot || d.get("slot") || "").trim().split(" ")[0].toUpperCase();
       setReservations((list) => {
-        const next = [item, ...list.filter((x) => x.id !== item.id)];
+        const mapped = list.map((x) => (x.id === tempId || x.id === item.id ? { ...item, isOwn: true } : x));
+        const seen = new Set();
+        const next = mapped.filter((x) => {
+          if (seen.has(x.id)) return false;
+          seen.add(x.id);
+          return true;
+        });
+        if (!seen.has(item.id)) next.unshift({ ...item, isOwn: true });
         setCachedData("parking_reservations", next);
         return next;
       });
-      setNow(Date.now());
-      if (bookedSlot) setSelected(bookedSlot);
-      setShowForm(false);
-      setVehicleNumber("");
-      toast(`Slot ${bookedSlot || item.slot} reserved successfully.`);
-      loadParking();
     } catch (err) {
+      // Roll back optimistic item cleanly if server rejects (e.g. slot clash)
+      setReservations((list) => {
+        const next = list.filter((x) => x.id !== tempId);
+        setCachedData("parking_reservations", next);
+        return next;
+      });
+      loadParking();
       toast(err.message);
     }
   };
 
   const cancel = async (r) => {
+    if (String(r.id).startsWith("temp-")) {
+      toast("Confirming reservation on server, please wait a moment...");
+      return;
+    }
+    const prevStatus = r.status;
+    // Instant optimistic UI revert (0ms perceived delay)
+    setReservations((list) => {
+      const next = list.map((x) => (x.id === r.id ? { ...x, status: "Cancelled", isCurrentlyOccupied: false } : x));
+      setCachedData("parking_reservations", next);
+      return next;
+    });
+    setNow(Date.now());
+    toast(`Slot ${r.slot} reservation cancelled.`);
+
     try {
-      const updated = await apiRequest(`/parking/${r.id}`, { method: "PATCH", body: JSON.stringify({ status: "Cancelled" }) });
+      const updated = await apiRequest(`/parking/${r.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "Cancelled" }),
+      });
       setReservations((list) => {
         const next = list.map((x) => (x.id === r.id ? updated : x));
         setCachedData("parking_reservations", next);
         return next;
       });
-      setNow(Date.now());
-      toast(`Slot ${r.slot} reservation cancelled.`);
-      loadParking();
     } catch (err) {
+      setReservations((list) => {
+        const next = list.map((x) => (x.id === r.id ? { ...x, status: prevStatus } : x));
+        setCachedData("parking_reservations", next);
+        return next;
+      });
+      loadParking();
       toast(err.message);
     }
   };
