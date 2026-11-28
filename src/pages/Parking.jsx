@@ -75,10 +75,11 @@ export default function Parking({ user }) {
   const toast = (message) => { setNotice(message); window.setTimeout(() => setNotice(""), 2800); };
 
   const loadParking = () => {
-    apiRequest("/parking").then((items) => {
+    apiRequest("/parking", { noCache: true }).then((items) => {
       if (Array.isArray(items)) {
         setReservations(items);
         setCachedData("parking_reservations", items);
+        setNow(Date.now());
       }
     }).catch(() => {});
   };
@@ -87,12 +88,20 @@ export default function Parking({ user }) {
     loadParking();
     const interval = window.setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) loadParking();
-    }, 15000);
+    }, 5000);
     const onFocus = () => loadParking();
+    const onVisible = () => {
+      if (typeof document !== "undefined" && !document.hidden) loadParking();
+    };
+    const onParkingUpdated = () => loadParking();
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("parking:updated", onParkingUpdated);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("parking:updated", onParkingUpdated);
     };
   }, []);
 
@@ -158,10 +167,18 @@ export default function Parking({ user }) {
           toTime: new Date(d.get("toTime")).toISOString(),
         }),
       });
-      setReservations((list) => [item, ...list]);
+      const bookedSlot = String(item?.slot || d.get("slot") || "").trim().split(" ")[0].toUpperCase();
+      setReservations((list) => {
+        const next = [item, ...list.filter((x) => x.id !== item.id)];
+        setCachedData("parking_reservations", next);
+        return next;
+      });
+      setNow(Date.now());
+      if (bookedSlot) setSelected(bookedSlot);
       setShowForm(false);
       setVehicleNumber("");
-      toast(`Slot ${item.slot} reserved successfully.`);
+      toast(`Slot ${bookedSlot || item.slot} reserved successfully.`);
+      loadParking();
     } catch (err) {
       toast(err.message);
     }
@@ -170,8 +187,14 @@ export default function Parking({ user }) {
   const cancel = async (r) => {
     try {
       const updated = await apiRequest(`/parking/${r.id}`, { method: "PATCH", body: JSON.stringify({ status: "Cancelled" }) });
-      setReservations((list) => list.map((x) => (x.id === r.id ? updated : x)));
+      setReservations((list) => {
+        const next = list.map((x) => (x.id === r.id ? updated : x));
+        setCachedData("parking_reservations", next);
+        return next;
+      });
+      setNow(Date.now());
       toast(`Slot ${r.slot} reservation cancelled.`);
+      loadParking();
     } catch (err) {
       toast(err.message);
     }
@@ -540,7 +563,14 @@ export default function Parking({ user }) {
             </label>
             <label>
               Slot
-              <select name="slot" defaultValue={selected}>
+              <select
+                name="slot"
+                defaultValue={
+                  busy.has(selected.trim().toUpperCase())
+                    ? slots.find((s) => !busy.has(s.trim().toUpperCase())) || selected
+                    : selected
+                }
+              >
                 {slots.map((s) => {
                   const sClean = s.trim().toUpperCase();
                   const isBusy = busy.has(sClean);

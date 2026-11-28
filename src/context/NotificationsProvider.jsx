@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getApiUrl, apiRequest } from "../services/api";
+import { invalidateCache } from "../services/cache";
 import { NotificationsContext } from "./notifications";
 import EmergencyAlertOverlay from "../components/common/EmergencyAlertOverlay";
 import EmergencySosModal from "../components/common/EmergencySosModal";
@@ -131,11 +132,20 @@ export default function NotificationsProvider({ user, children }) {
         toastTimer.current = window.setTimeout(() => setToast(null), 6000);
       } else {
         // Fast real-time alert for new resident requests & updates
+        if (item?.link === "/parking") {
+          invalidateCache("parking_reservations");
+          window.dispatchEvent(new CustomEvent("parking:updated", { detail: item }));
+        }
         playNotificationPing();
         setToast(item);
         window.clearTimeout(toastTimer.current);
         toastTimer.current = window.setTimeout(() => setToast(null), 6000);
       }
+    };
+
+    const onParkingUpdated = (data) => {
+      invalidateCache("parking_reservations");
+      window.dispatchEvent(new CustomEvent("parking:updated", { detail: data }));
     };
 
     const onEmergencyBroadcast = (data) => {
@@ -202,6 +212,7 @@ export default function NotificationsProvider({ user, children }) {
             if (event === "notification" && data) onNotification(JSON.parse(data));
             if (event === "emergency" && data) onEmergencyBroadcast(JSON.parse(data));
             if (event === "emergency_resolved" && data) onEmergencyResolved(JSON.parse(data));
+            if (event === "parking_updated" && data) onParkingUpdated(JSON.parse(data));
           }
         }
       } catch {
