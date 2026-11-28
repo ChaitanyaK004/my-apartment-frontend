@@ -27,6 +27,7 @@ import { getCachedData, setCachedData } from "../services/cache";
 import { canOpen, ROLES } from "../config/access";
 import { useNotifications } from "../context/notifications";
 import { isAdminOrSecurityRole, resolveSocietyEmergency } from "../utils/emergencySync";
+import { getInitialWeather, loadLiveWeather } from "../utils/weather";
 
 function getGreeting(date) {
   const hour = date.getHours();
@@ -42,7 +43,7 @@ export default function Dashboard({ user }) {
   const isAdminOrGuard = isAdminOrSecurityRole(role);
   const [resolvingEmergency, setResolvingEmergency] = useState(false);
   const [now, setNow] = useState(() => new Date());
-  const temperature = 28;
+  const [weather, setWeather] = useState(() => getInitialWeather());
   const [dutyStatus, setDutyStatus] = useState("Available");
   const [dutyToast, setDutyToast] = useState("");
 
@@ -68,6 +69,22 @@ export default function Dashboard({ user }) {
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // Load live weather (Kolhapur default, or device location when granted)
+  useEffect(() => {
+    let active = true;
+    const syncWeather = (force = false) => {
+      loadLiveWeather({ force }).then((data) => {
+        if (active && data) setWeather(data);
+      });
+    };
+    syncWeather(false);
+    const weatherTimer = window.setInterval(() => syncWeather(true), 15 * 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(weatherTimer);
+    };
   }, []);
 
   // Fetch real data for stats
@@ -528,7 +545,11 @@ export default function Dashboard({ user }) {
                 <span>
                   📅 {now.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
                 </span>
-                <span>☁️ {temperature}°C · Pleasant</span>
+                <span title={weather?.city ? `Live weather for ${weather.city}` : "Live weather for Kolhapur"}>
+                  {weather
+                    ? `${weather.icon} ${weather.temp}°C · ${weather.label} · ${weather.city}`
+                    : "⛅ Kolhapur · Loading..."}
+                </span>
                 <span className="active-system">● {systemStatus}</span>
               </div>
             </div>

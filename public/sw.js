@@ -32,8 +32,12 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // Always use network directly for API endpoints
-  if (url.pathname.startsWith("/api") || event.request.method !== "GET") {
+  // Always use network directly for cross-origin URLs, API endpoints, and non-GET requests
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api") ||
+    event.request.method !== "GET"
+  ) {
     return;
   }
 
