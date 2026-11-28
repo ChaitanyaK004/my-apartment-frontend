@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import NotificationsProvider from "./context/NotificationsProvider";
 import { canOpen } from "./config/access";
-import { apiRequest } from "./services/api";
+import { apiRequest, clearApiCache, prefetchAppData } from "./services/api";
 import "./pages/Operations.css";
 
 import Sidebar from "./components/layout/Sidebar";
@@ -96,15 +96,29 @@ function App() {
     const expired = () => {
       localStorage.removeItem("smartSocietyUser");
       localStorage.removeItem("smartSocietyToken");
+      clearApiCache();
+      setIsMobileNavOpen(false);
+      if (window.location.pathname !== "/" && window.location.pathname !== "/signup") {
+        window.history.replaceState(null, "", "/");
+      }
       setUser(null);
     };
     window.addEventListener("auth:expired", expired);
     return () => window.removeEventListener("auth:expired", expired);
   }, []);
 
+  // Warm up role-accessible endpoints in background for instant 0ms page switches
+  useEffect(() => {
+    if (user?.role) prefetchAppData(user.role);
+  }, [user?.username, user?.role]);
+
   const login = (details) => {
+    clearApiCache();
+    setIsMobileNavOpen(false);
     localStorage.setItem("smartSocietyUser", JSON.stringify(details));
-    if (window.location.pathname === "/signup") window.history.replaceState(null, "", "/");
+    if (window.location.pathname !== "/") {
+      window.history.replaceState(null, "", "/");
+    }
     setUser(details);
   };
 
@@ -116,6 +130,11 @@ function App() {
   const logout = () => {
     localStorage.removeItem("smartSocietyUser");
     localStorage.removeItem("smartSocietyToken");
+    clearApiCache();
+    setIsMobileNavOpen(false);
+    if (window.location.pathname !== "/") {
+      window.history.replaceState(null, "", "/");
+    }
     setUser(null);
   };
 

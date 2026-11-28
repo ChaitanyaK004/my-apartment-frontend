@@ -1,28 +1,93 @@
 import { useEffect, useState } from "react";
-import { Car, CheckCircle2, CircleParking, Clock3, MapPin, Plus, Search, Ticket, X } from "lucide-react";
+import { Car, CheckCircle2, CircleParking, Clock3, MapPin, Plus, Search, ShieldCheck, Ticket, X } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import "./ManagementPages.css";
 
 const slots = ["A-01", "A-02", "A-03", "A-04", "A-05", "A-06", "B-11", "B-12", "B-13", "B-14", "B-15", "B-16"];
-const fmt = (d) => new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmt = (d) => {
+  if (!d) return "";
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return "";
+  return dt.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+
+export function formatVehicleNumber(input) {
+  if (!input) return "";
+  let val = String(input).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  let p1 = "";
+  for (let ch of val) {
+    if (/[A-Z]/.test(ch) && p1.length < 2) p1 += ch;
+    else if (p1.length === 2) break;
+  }
+  let formatted = p1;
+  val = val.slice(p1.length);
+
+  if (p1.length === 2 && val.length > 0) {
+    let p2 = "";
+    for (let ch of val) {
+      if (/[0-9]/.test(ch) && p2.length < 2) p2 += ch;
+      else if (p2.length === 2) break;
+    }
+    if (p2) formatted += " " + p2;
+    val = val.slice(p2.length);
+
+    if (p2.length === 2 && val.length > 0) {
+      let p3 = "";
+      for (let ch of val) {
+        if (/[A-Z]/.test(ch) && p3.length < 2) p3 += ch;
+        else if (/[0-9]/.test(ch) || p3.length === 2) break;
+      }
+      if (p3) formatted += " " + p3;
+      val = val.slice(p3.length);
+
+      if (p3.length > 0 && val.length > 0) {
+        let p4 = "";
+        for (let ch of val) {
+          if (/[0-9]/.test(ch) && p4.length < 4) p4 += ch;
+        }
+        if (p4) formatted += " " + p4;
+      }
+    }
+  }
+  return formatted;
+}
 
 export default function Parking({ user }) {
+  const currentUser = user || (() => {
+    try {
+      return JSON.parse(localStorage.getItem("smartSocietyUser")) || {};
+    } catch {
+      return {};
+    }
+  })();
+
   const [selected, setSelected] = useState("A-03");
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [vehicleNumber, setVehicleNumber] = useState("");
   const [notice, setNotice] = useState("");
-  const [reservations, setReservations] = useState([]);
+  const [reservations, setReservations] = useState(() => getCachedData("parking_reservations", []));
   const [now, setNow] = useState(() => Date.now());
+
+  const isStaff = currentUser?.role === "Admin" || currentUser?.role === "Security Guard";
 
   const toast = (message) => { setNotice(message); window.setTimeout(() => setNotice(""), 2800); };
 
   const loadParking = () => {
-    apiRequest("/parking").then(setReservations).catch(() => {});
+    apiRequest("/parking").then((items) => {
+      if (Array.isArray(items)) {
+        setReservations(items);
+        setCachedData("parking_reservations", items);
+      }
+    }).catch(() => {});
   };
 
   useEffect(() => {
     loadParking();
-    const interval = window.setInterval(loadParking, 6000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) loadParking();
+    }, 15000);
     const onFocus = () => loadParking();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -43,30 +108,51 @@ export default function Parking({ user }) {
   const defaultTo = toLocalInput(now + 24 * 60 * 60 * 1000);
 
   // A slot is booked if it has an Active reservation that hasn't expired yet
-  const activeReservations = reservations.filter((r) => r.status === "Active" && new Date(r.toTime) >= now);
+  const activeReservations = reservations.filter((r) => {
+    if (r.status !== "Active") return false;
+    if (r.isCurrentlyOccupied) return true;
+    if (r.toTime && new Date(r.toTime) >= now) return true;
+    return false;
+  });
 
   // Map each slot to its active reservation
   const reservationBySlot = {};
   for (const r of activeReservations) {
-    if (!reservationBySlot[r.slot]) {
-      reservationBySlot[r.slot] = r;
+    const cleanSlot = String(r.slot || "").trim().split(" ")[0].toUpperCase();
+    if (!reservationBySlot[cleanSlot]) {
+      reservationBySlot[cleanSlot] = r;
     }
   }
 
   const busy = new Set(Object.keys(reservationBySlot));
   const active = activeReservations;
 
+  // Check if a reservation belongs to the logged-in resident
+  const isOwnReservation = (r) => {
+    if (r.isOwn) return true;
+    const userFlat = currentUser?.flat?.trim().toLowerCase();
+    const userName = currentUser?.name?.trim().toLowerCase();
+    if (userFlat && r.flat?.trim().toLowerCase() === userFlat) return true;
+    if (userName && r.residentName?.trim().toLowerCase() === userName) return true;
+    return false;
+  };
+
   const save = async (event) => {
     event.preventDefault();
     const d = new FormData(event.currentTarget);
+    const cleanVehicle = (vehicleNumber || d.get("vehicleNumber") || "").trim().toUpperCase();
+    if (!/^[A-Z]{2}\s[0-9]{2}\s[A-Z]{1,2}\s[0-9]{1,4}$/.test(cleanVehicle)) {
+      toast("Please enter a valid vehicle number (e.g. MH 01 AB 1000)");
+      return;
+    }
     try {
       const item = await apiRequest("/parking", {
         method: "POST",
         body: JSON.stringify({
           type: d.get("type"),
-          residentName: d.get("residentName"),
-          flat: d.get("flat"),
-          vehicleNumber: d.get("vehicleNumber"),
+          residentName: currentUser?.name || d.get("residentName"),
+          flat: currentUser?.flat || d.get("flat"),
+          vehicleNumber: cleanVehicle,
           slot: d.get("slot"),
           fromTime: new Date(d.get("fromTime")).toISOString(),
           toTime: new Date(d.get("toTime")).toISOString(),
@@ -74,7 +160,8 @@ export default function Parking({ user }) {
       });
       setReservations((list) => [item, ...list]);
       setShowForm(false);
-      toast(`Slot ${item.slot} reserved for ${item.residentName}.`);
+      setVehicleNumber("");
+      toast(`Slot ${item.slot} reserved successfully.`);
     } catch (err) {
       toast(err.message);
     }
@@ -90,119 +177,276 @@ export default function Parking({ user }) {
     }
   };
 
-  // Only Admins or the resident who owns the reservation can cancel it
+  // Only Admins, Security Guards, or the resident who owns the reservation can cancel it
   const canCancel = (r) => {
     if (r.status !== "Active") return false;
-    if (user?.role === "Admin") return true;
-    return Boolean(user?.flat && r.flat?.trim().toLowerCase() === user.flat?.trim().toLowerCase());
+    if (isStaff) return true;
+    return isOwnReservation(r);
   };
 
-  const shown = reservations.filter((r) => `${r.residentName} ${r.flat} ${r.vehicleNumber} ${r.slot}`.toLowerCase().includes(search.toLowerCase()));
+  // Staff sees all reservations; Residents only see their own reservations
+  const listToDisplay = isStaff ? reservations : reservations.filter(isOwnReservation);
+
+  const shown = listToDisplay.filter((r) =>
+    `${r.residentName || ""} ${r.flat || ""} ${r.vehicleNumber || ""} ${r.slot || ""}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+  );
 
   return (
     <div className="management-page parking-page">
       {notice && <div className="management-toast">{notice}</div>}
       <header className="management-title">
-        <div><span>MOBILITY CENTRE</span><h1>Parking</h1><p>Reserve parking slots for residents and visitors with a start and end time.</p></div>
-        <button className="management-primary" onClick={() => setShowForm(true)}><Plus size={17} /> Reserve parking</button>
+        <div>
+          <span>MOBILITY CENTRE</span>
+          <h1>Parking</h1>
+          <p>Reserve parking slots for residents and visitors with a start and end time.</p>
+        </div>
+        <button className="management-primary" onClick={() => setShowForm(true)}>
+          <Plus size={17} /> Reserve parking
+        </button>
       </header>
 
       <section className="parking-stats">
-        <Stat icon={<CircleParking />} value={active.length} label="Active reservations" />
-        <Stat icon={<Car />} value={new Set(active.map((r) => r.vehicleNumber).filter(Boolean)).size} label="Vehicles registered" />
-        <Stat icon={<Ticket />} value={slots.length - busy.size} label="Slots free right now" />
-        <Stat icon={<Clock3 />} value="24/7" label="Parking access" />
+        {isStaff ? (
+          <>
+            <Stat icon={<CircleParking />} value={active.length} label="Active reservations" />
+            <Stat icon={<Car />} value={new Set(active.map((r) => r.vehicleNumber).filter(Boolean)).size} label="Vehicles registered" />
+            <Stat icon={<Ticket />} value={slots.length - busy.size} label="Slots free right now" />
+            <Stat icon={<Clock3 />} value="24/7" label="Parking access" />
+          </>
+        ) : (
+          <>
+            <Stat icon={<Ticket />} value={slots.length - busy.size} label="Slots available right now" />
+            <Stat icon={<CircleParking />} value={slots.length} label="Total slots" />
+            <Stat icon={<Car />} value={reservations.filter((r) => isOwnReservation(r) && r.status === "Active").length} label="My active bookings" />
+            <Stat icon={<Clock3 />} value="24/7" label="Parking access" />
+          </>
+        )}
       </section>
 
       <div className="parking-layout">
         <section className="parking-card">
-          <div className="side-heading"><div><h2>Parking slots</h2><p>Select a free slot, then reserve it.</p></div><span className="availability">{slots.length - busy.size} available</span></div>
+          <div className="side-heading">
+            <div>
+              <h2>Parking slots</h2>
+              <p>Select a free slot, then reserve it.</p>
+            </div>
+            <span className="availability">{slots.length - busy.size} available</span>
+          </div>
+
           <div className="parking-map">
             {slots.map((slot) => {
-              const res = reservationBySlot[slot];
+              const clean = slot.trim().toUpperCase();
+              const res = reservationBySlot[clean];
               const isOccupied = Boolean(res);
               const isChosen = selected === slot;
+              const isMine = Boolean(res && isOwnReservation(res));
+
+              let slotTitle = `Slot ${slot} is Available`;
+              if (isOccupied) {
+                if (isStaff) {
+                  slotTitle = `Booked by ${res.residentName} (${res.flat})${res.fromTime ? ` · ${fmt(res.fromTime)} → ${fmt(res.toTime)}` : ""}`;
+                } else if (isMine) {
+                  slotTitle = `Your Booking · Slot ${slot}${res.fromTime ? ` (${fmt(res.fromTime)} → ${fmt(res.toTime)})` : ""}`;
+                } else {
+                  slotTitle = `Slot ${slot} is Booked`;
+                }
+              }
+
+              let tagText = "Free";
+              if (isOccupied) {
+                tagText = isMine ? "Mine" : "Booked";
+              }
+
               return (
                 <button
                   key={slot}
                   type="button"
-                  className={`${isOccupied ? "occupied" : ""} ${isChosen ? "selected" : ""}`}
+                  className={`${isOccupied ? "occupied" : ""} ${isChosen ? "selected" : ""} ${isMine ? "my-booking" : ""}`}
                   onClick={() => setSelected(slot)}
-                  title={res ? `Booked by ${res.residentName} (${res.flat})` : `Slot ${slot} is Available`}
+                  title={slotTitle}
                 >
                   <Car size={17} />
                   <b>{slot}</b>
-                  <span className="slot-tag">{isOccupied ? "Booked" : "Free"}</span>
+                  <span className="slot-tag">{tagText}</span>
                 </button>
               );
             })}
           </div>
+
           <div className="parking-legend">
             <span><i style={{ background: "#10b981" }} /> Available</span>
-            <span><i className="taken" style={{ background: "#e11d48" }} /> Booked</span>
+            <span><i className="taken" style={{ background: "#ef4444" }} /> Booked</span>
+            {!isStaff && <span><i style={{ background: "#0ea5e9" }} /> Your booking</span>}
             <span><i className="chosen" style={{ background: "#a855f7" }} /> Selected</span>
           </div>
+
           <footer className="parking-reserve">
             <div>
               <b>Slot {selected}</b>
-              {reservationBySlot[selected] ? (
-                <small style={{ color: "#fca5a5" }}>
-                  Booked by {reservationBySlot[selected].residentName} ({reservationBySlot[selected].flat})
-                  {" · "}
-                  {fmt(reservationBySlot[selected].fromTime)} → {fmt(reservationBySlot[selected].toTime)}
-                </small>
-              ) : (
-                <small style={{ color: "#6ee7b7" }}>Available · Basement parking</small>
-              )}
+              {(() => {
+                const sel = reservationBySlot[selected.trim().toUpperCase()];
+                if (!sel) {
+                  return <small style={{ color: "#6ee7b7" }}>Available · Basement parking</small>;
+                }
+                const isMine = isOwnReservation(sel);
+                if (isStaff) {
+                  return (
+                    <small style={{ color: "#fca5a5" }}>
+                      Booked by {sel.residentName} ({sel.flat})
+                      {sel.vehicleNumber ? ` · ${sel.vehicleNumber}` : ""}
+                      {sel.fromTime && sel.toTime ? ` · ${fmt(sel.fromTime)} → ${fmt(sel.toTime)}` : ""}
+                    </small>
+                  );
+                }
+                if (isMine) {
+                  return (
+                    <small style={{ color: "#38bdf8" }}>
+                      Your booking ({sel.vehicleNumber || "Vehicle"})
+                      {sel.fromTime && sel.toTime ? ` · ${fmt(sel.fromTime)} → ${fmt(sel.toTime)}` : ""}
+                    </small>
+                  );
+                }
+                return (
+                  <small style={{ color: "#f87171", fontWeight: 600 }}>
+                    ● Booked (Occupied) · Details restricted to Admin &amp; Security Guard
+                  </small>
+                );
+              })()}
             </div>
-            {reservationBySlot[selected] ? (
-              canCancel(reservationBySlot[selected]) ? (
-                <button className="management-secondary" onClick={() => cancel(reservationBySlot[selected])}>
-                  Cancel booking
+            {(() => {
+              const sel = reservationBySlot[selected.trim().toUpperCase()];
+              if (!sel) {
+                return (
+                  <button className="management-primary" onClick={() => setShowForm(true)}>
+                    Reserve this slot
+                  </button>
+                );
+              }
+              if (canCancel(sel)) {
+                return (
+                  <button className="management-secondary" onClick={() => cancel(sel)}>
+                    Cancel booking
+                  </button>
+                );
+              }
+              return (
+                <button
+                  className="management-secondary"
+                  disabled
+                  style={{
+                    opacity: 0.85,
+                    cursor: "not-allowed",
+                    background: "rgba(239, 68, 68, 0.15)",
+                    borderColor: "rgba(239, 68, 68, 0.4)",
+                    color: "#fca5a5",
+                    fontWeight: 600,
+                  }}
+                >
+                  Already Booked
                 </button>
-              ) : (
-                <button className="management-secondary" disabled style={{ opacity: 0.6, cursor: "not-allowed" }}>
-                  Already booked
-                </button>
-              )
-            ) : (
-              <button className="management-primary" onClick={() => setShowForm(true)}>
-                Reserve this slot
-              </button>
-            )}
+              );
+            })()}
           </footer>
         </section>
+
         <aside className="parking-card parking-help">
           <MapPin size={25} />
           <h2>How it works</h2>
-          <p>Enter the resident, flat, vehicle number and the time the slot is needed (from – to). Two reservations can't share a slot at the same time.</p>
+          <p>
+            {isStaff
+              ? "As an Admin or Security Guard, you have full access to view who booked each slot, vehicle numbers, and reservation timings."
+              : "Enter your flat, vehicle number, and the time slot needed. Society privacy rules protect resident booking details and timings from other residents."}
+          </p>
         </aside>
       </div>
 
       <section className="parking-card vehicles-card reserve-table">
         <div className="side-heading">
-          <div><h2>Reserved parking</h2><p>Saved in the database</p></div>
-          <label className="compact-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search resident, flat, slot" /></label>
+          <div>
+            <h2>{isStaff ? "Reserved parking" : "My Parking Reservations"}</h2>
+            <p>
+              {isStaff
+                ? "All society parking records (Admin & Security Guard access)"
+                : `Active and upcoming reservations for Flat ${currentUser?.flat || "your account"}`}
+            </p>
+          </div>
+          <label className="compact-search">
+            <Search size={15} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={isStaff ? "Search resident, flat, vehicle, slot" : "Search your slot or vehicle"}
+            />
+          </label>
         </div>
+
+        {!isStaff && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              background: "rgba(56, 189, 248, 0.08)",
+              border: "1px solid rgba(56, 189, 248, 0.22)",
+              borderRadius: "10px",
+              padding: "10px 14px",
+              margin: "0 0 16px 0",
+              fontSize: "12px",
+              color: "#94a3b8",
+            }}
+          >
+            <ShieldCheck size={18} style={{ color: "#38bdf8", flexShrink: 0 }} />
+            <span>
+              <b>Privacy Protection Active:</b> Full parking details (resident names, vehicle numbers, and reservation timings of other slots) are restricted to <b>Society Admin</b> and <b>Security Guards</b> only.
+            </span>
+          </div>
+        )}
+
         <div className="vehicle-table">
-          <div className="vehicle-row table-head"><span>Resident</span><span>Slot &amp; time</span><span>Status</span><span /></div>
+          <div className="vehicle-row table-head">
+            <span>{isStaff ? "Resident" : "My Vehicle / Flat"}</span>
+            <span>Slot &amp; time</span>
+            <span>Status</span>
+            <span />
+          </div>
           {shown.map((r) => (
             <div className="vehicle-row" key={r.id}>
-              <span><i className="vehicle-icon"><Car size={17} /></i><b>{r.residentName}<small>{r.flat} · {r.vehicleNumber || "no vehicle no."} · {r.type}</small></b></span>
-              <span><b>{r.slot}</b><small>{fmt(r.fromTime)} → {fmt(r.toTime)}</small></span>
-              <span><em className="success"><CheckCircle2 size={14} /> {r.status}</em></span>
+              <span>
+                <i className="vehicle-icon"><Car size={17} /></i>
+                <b>
+                  {isStaff ? r.residentName : (isOwnReservation(r) ? (currentUser?.name || "My Booking") : "Reserved")}
+                  <small>
+                    {isStaff
+                      ? `${r.flat} · ${r.vehicleNumber || "no vehicle no."} · ${r.type}`
+                      : `${currentUser?.flat || r.flat || "Flat"} · ${r.vehicleNumber || "no vehicle no."} · ${r.type}`}
+                  </small>
+                </b>
+              </span>
+              <span>
+                <b>{r.slot}</b>
+                <small>{r.fromTime && r.toTime ? `${fmt(r.fromTime)} → ${fmt(r.toTime)}` : "Active"}</small>
+              </span>
+              <span>
+                <em className={r.status === "Active" ? "success" : "pending"}>
+                  <CheckCircle2 size={14} /> {r.status}
+                </em>
+              </span>
               {canCancel(r) ? (
                 <button onClick={() => cancel(r)}>Cancel</button>
-              ) : r.status === "Active" ? (
-                <span style={{ fontSize: "10px", color: "#8da1b9", fontStyle: "italic" }}>
-                  {r.flat === "Admin" || r.residentName?.toLowerCase().includes("admin") ? "Admin reserved" : ""}
-                </span>
               ) : (
                 <span />
               )}
             </div>
           ))}
-          {!shown.length && <p className="empty-state">No reservations yet.</p>}
+          {!shown.length && (
+            <p className="empty-state">
+              {isStaff
+                ? "No reservations yet."
+                : "You have no active parking reservations. Click 'Reserve parking' to book a slot for your vehicle or visitor."}
+            </p>
+          )}
         </div>
       </section>
 
@@ -238,15 +482,97 @@ export default function Parking({ user }) {
             }
           `}</style>
           <form className="management-modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
-            <div className="modal-heading"><h2>Reserve parking</h2><button type="button" onClick={() => setShowForm(false)}><X size={19} /></button></div>
-            <label>Resident name<input name="residentName" required defaultValue={user?.name || ""} placeholder="Your name" /></label>
-            <label>Flat number<input name="flat" required defaultValue={user?.flat || ""} placeholder="e.g. A-1203" /></label>
-            <label>Vehicle number<input name="vehicleNumber" placeholder="MH 12 AB 1234" /></label>
-            <label>Slot<select name="slot" defaultValue={selected}>{slots.map((s) => <option key={s}>{s}</option>)}</select></label>
-            <label>Type<select name="type"><option>Resident Reserved</option><option>Visitor</option></select></label>
-            <label>From (Start Time)<input type="datetime-local" name="fromTime" required defaultValue={defaultFrom} className="parking-datetime-input" /></label>
-            <label>To (End Time)<input type="datetime-local" name="toTime" required defaultValue={defaultTo} className="parking-datetime-input" /></label>
-            <div className="modal-actions"><button type="button" className="management-secondary" onClick={() => setShowForm(false)}>Cancel</button><button className="management-primary">Save reservation</button></div>
+            <div className="modal-heading">
+              <h2>Reserve parking</h2>
+              <button type="button" onClick={() => setShowForm(false)}><X size={19} /></button>
+            </div>
+            <label>
+              Resident name
+              <input
+                name="residentName"
+                value={currentUser?.name || "Resident"}
+                readOnly
+                tabIndex={-1}
+                style={{
+                  backgroundColor: "rgba(15, 23, 42, 0.75)",
+                  color: "#94a3b8",
+                  cursor: "not-allowed",
+                  borderColor: "rgba(255, 255, 255, 0.12)",
+                  fontWeight: 600,
+                }}
+              />
+            </label>
+            <label>
+              Flat number
+              <input
+                name="flat"
+                value={currentUser?.flat || "Society"}
+                readOnly
+                tabIndex={-1}
+                style={{
+                  backgroundColor: "rgba(15, 23, 42, 0.75)",
+                  color: "#94a3b8",
+                  cursor: "not-allowed",
+                  borderColor: "rgba(255, 255, 255, 0.12)",
+                  fontWeight: 600,
+                }}
+              />
+            </label>
+            <label>
+              Vehicle number
+              <input
+                name="vehicleNumber"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(formatVehicleNumber(e.target.value))}
+                placeholder="MH 01 AB 1000"
+                maxLength={13}
+                required
+                style={{
+                  textTransform: "uppercase",
+                  fontFamily: "monospace",
+                  letterSpacing: "1px",
+                  fontWeight: 600,
+                }}
+              />
+              <small style={{ fontSize: "11px", color: "#64748b", marginTop: "3px", display: "block" }}>
+                Format: <b>MH 01 AB 1000</b> (Letters Capital · Digits in Numbers)
+              </small>
+            </label>
+            <label>
+              Slot
+              <select name="slot" defaultValue={selected}>
+                {slots.map((s) => {
+                  const sClean = s.trim().toUpperCase();
+                  const isBusy = busy.has(sClean);
+                  return (
+                    <option key={s} value={s} disabled={isBusy}>
+                      {s} {isBusy ? "(Booked)" : "(Available)"}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+            <label>
+              Type
+              <select name="type">
+                <option>Resident Reserved</option>
+                <option>Visitor</option>
+              </select>
+            </label>
+            <label>
+              From (Start Time)
+              <input type="datetime-local" name="fromTime" required defaultValue={defaultFrom} className="parking-datetime-input" />
+            </label>
+            <label>
+              To (End Time)
+              <input type="datetime-local" name="toTime" required defaultValue={defaultTo} className="parking-datetime-input" />
+            </label>
+            <div className="modal-actions">
+              <button type="button" className="management-secondary" onClick={() => setShowForm(false)}>
+                Cancel
+              </button>
+              <button className="management-primary">Save reservation</button>
+            </div>
           </form>
         </div>
       )}
@@ -255,5 +581,13 @@ export default function Parking({ user }) {
 }
 
 function Stat({ icon, value, label }) {
-  return <div className="parking-stat"><span>{icon}</span><div><b>{value}</b><small>{label}</small></div></div>;
+  return (
+    <div className="parking-stat">
+      <span>{icon}</span>
+      <div>
+        <b>{value}</b>
+        <small>{label}</small>
+      </div>
+    </div>
+  );
 }

@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   Users,
   MessageCircleWarning,
   Building2,
+  Phone,
   ShieldCheck,
   UserCheck,
   Wrench,
@@ -20,8 +23,10 @@ import RecentActivity from "../components/dashboard/RecentActivity";
 import OperationsPanel from "../components/dashboard/OperationsPanel";
 import apartmentImage from "../assets/apartment.png";
 import { apiRequest } from "../services/api";
-import { ROLES } from "../config/access";
+import { getCachedData, setCachedData } from "../services/cache";
+import { canOpen, ROLES } from "../config/access";
 import { useNotifications } from "../context/notifications";
+import { isAdminOrSecurityRole, resolveSocietyEmergency } from "../utils/emergencySync";
 
 function getGreeting(date) {
   const hour = date.getHours();
@@ -32,26 +37,32 @@ function getGreeting(date) {
 
 export default function Dashboard({ user }) {
   const role = user?.role || ROLES.RESIDENT;
+  const navigate = useNavigate();
+  const { openSocietyEmergency, setActiveEmergency, refresh: refreshNotifications } = useNotifications() || {};
+  const isAdminOrGuard = isAdminOrSecurityRole(role);
+  const [resolvingEmergency, setResolvingEmergency] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const temperature = 28;
   const [dutyStatus, setDutyStatus] = useState("Available");
   const [dutyToast, setDutyToast] = useState("");
 
-  const [stats, setStats] = useState({
-    residentsCount: 3,
-    openComplaintsCount: 0,
-    collectionRate: 60,
-    pendingTotal: 4350,
-    myPendingDues: 0,
-    myVisitorsCount: 0,
-    pendingVisitorsCount: 0,
-    insideVisitorsCount: 0,
-    incidentsCount: 0,
-    assignedOrdersCount: 0,
-    inProgressCount: 0,
-    completedCount: 0,
-    urgentCount: 0,
-  });
+  const [stats, setStats] = useState(() =>
+    getCachedData("dashboard_stats", {
+      residentsCount: 3,
+      openComplaintsCount: 0,
+      collectionRate: 60,
+      pendingTotal: 4350,
+      myPendingDues: 0,
+      myVisitorsCount: 0,
+      pendingVisitorsCount: 0,
+      insideVisitorsCount: 0,
+      incidentsCount: 0,
+      assignedOrdersCount: 0,
+      inProgressCount: 0,
+      completedCount: 0,
+      urgentCount: 0,
+    })
+  );
 
   // Keep clock updated
   useEffect(() => {
@@ -132,7 +143,7 @@ export default function Dashboard({ user }) {
           }
         }
 
-        setStats({
+        const nextStats = {
           residentsCount,
           openComplaintsCount: openC.length,
           collectionRate,
@@ -147,12 +158,16 @@ export default function Dashboard({ user }) {
           inProgressCount: inProgC.length,
           completedCount: doneC.length,
           urgentCount: urgentC.length,
-        });
+        };
+        setStats(nextStats);
+        setCachedData("dashboard_stats", nextStats);
       });
     };
 
     fetchStats();
-    const interval = window.setInterval(fetchStats, 8000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) fetchStats();
+    }, 20000);
     const onFocus = () => fetchStats();
     window.addEventListener("focus", onFocus);
 
@@ -300,6 +315,22 @@ export default function Dashboard({ user }) {
 
   const firstName = user?.name?.trim().split(/\s+/)[0] || (role === ROLES.ADMIN ? "Admin" : "Resident");
 
+  const handleResolveFromDashboard = async () => {
+    if (!openSocietyEmergency || resolvingEmergency) return;
+    setResolvingEmergency(true);
+    try {
+      await resolveSocietyEmergency({ incident: openSocietyEmergency, user });
+      refreshNotifications?.();
+      setDutyToast("✅ Emergency marked as resolved. All-clear sent.");
+      setTimeout(() => setDutyToast(""), 3500);
+    } catch (err) {
+      setDutyToast(err.message || "Could not resolve emergency");
+      setTimeout(() => setDutyToast(""), 3500);
+    } finally {
+      setResolvingEmergency(false);
+    }
+  };
+
   return (
     <div className="dashboard">
       {dutyToast && (
@@ -320,6 +351,139 @@ export default function Dashboard({ user }) {
           }}
         >
           {dutyToast}
+        </div>
+      )}
+
+      {openSocietyEmergency && (
+        <div
+          className="dashboard-emergency-banner"
+          role="alert"
+          style={{
+            background: "linear-gradient(135deg, rgba(220, 38, 38, 0.25), rgba(127, 29, 29, 0.45))",
+            border: "2px solid #ef4444",
+            borderRadius: "16px",
+            padding: "14px 18px",
+            marginBottom: "16px",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+            boxShadow: "0 0 28px rgba(239, 68, 68, 0.35)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: "220px", flex: 1 }}>
+            <div
+              style={{
+                width: "42px",
+                height: "42px",
+                borderRadius: "50%",
+                background: "#ef4444",
+                display: "grid",
+                placeItems: "center",
+                color: "#fff",
+                flexShrink: 0,
+                boxShadow: "0 0 14px rgba(239, 68, 68, 0.8)",
+              }}
+            >
+              <AlertTriangle size={22} />
+            </div>
+            <div>
+              <strong style={{ color: "#fee2e2", fontSize: "14px", display: "block", lineHeight: 1.3 }}>
+                🚨 {openSocietyEmergency.title || "ACTIVE SOCIETY EMERGENCY"}
+              </strong>
+              <span style={{ color: "#fecaca", fontSize: "12px", display: "block", marginTop: "3px" }}>
+                {openSocietyEmergency.location ? `Location: ${openSocietyEmergency.location} · ` : ""}
+                {openSocietyEmergency.message || "Emergency alert active. Please follow safety instructions."}
+              </span>
+            </div>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+            {setActiveEmergency && (
+              <button
+                type="button"
+                onClick={() => setActiveEmergency(openSocietyEmergency)}
+                style={{
+                  background: "rgba(239, 68, 68, 0.35)",
+                  color: "#fee2e2",
+                  border: "1px solid rgba(248, 113, 113, 0.55)",
+                  padding: "9px 14px",
+                  borderRadius: "9px",
+                  fontWeight: 700,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                <AlertTriangle size={15} /> Open Alert
+              </button>
+            )}
+            {canOpen(role, "/security") && (
+              <button
+                type="button"
+                onClick={() => navigate("/security")}
+                style={{
+                  background: "rgba(255, 255, 255, 0.12)",
+                  color: "#fff",
+                  border: "1px solid rgba(255, 255, 255, 0.25)",
+                  padding: "9px 14px",
+                  borderRadius: "9px",
+                  fontWeight: 600,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                <ShieldCheck size={15} /> Security Desk
+              </button>
+            )}
+            {!isAdminOrGuard && (
+              <a
+                href="tel:+919876543211"
+                style={{
+                  background: "rgba(56, 189, 248, 0.2)",
+                  color: "#bae6fd",
+                  border: "1px solid rgba(56, 189, 248, 0.4)",
+                  padding: "9px 14px",
+                  borderRadius: "9px",
+                  fontWeight: 600,
+                  fontSize: "12px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                <Phone size={15} /> Call Gate
+              </a>
+            )}
+            {isAdminOrGuard && (
+              <button
+                type="button"
+                disabled={resolvingEmergency}
+                onClick={handleResolveFromDashboard}
+                style={{
+                  background: "linear-gradient(135deg, #10b981, #059669)",
+                  color: "#fff",
+                  border: "none",
+                  padding: "9px 16px",
+                  borderRadius: "9px",
+                  fontWeight: 700,
+                  fontSize: "12px",
+                  cursor: resolvingEmergency ? "wait" : "pointer",
+                  boxShadow: "0 0 12px rgba(16, 185, 129, 0.4)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                <CheckCircle2 size={15} /> {resolvingEmergency ? "Resolving..." : "Mark as Resolved"}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

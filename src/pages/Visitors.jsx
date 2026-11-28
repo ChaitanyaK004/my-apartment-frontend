@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import {
   BadgeCheck,
   CalendarDays,
@@ -13,6 +14,7 @@ import {
   Phone,
   Plus,
   Search,
+  Trash2,
   UserRoundCheck,
   X,
   XCircle,
@@ -29,11 +31,17 @@ const visitorData = [
 const styleStatus = (value) => (value || "").toLowerCase().replaceAll(" ", "-");
 
 function Visitors({ user }) {
-  const [visitors, setVisitors] = useState(visitorData);
-  const [selected, setSelected] = useState(visitorData[0]);
+  const [visitors, setVisitors] = useState(() => getCachedData("visitors", visitorData));
+  const [selected, setSelected] = useState(() => {
+    const list = getCachedData("visitors", visitorData);
+    return list[0] || null;
+  });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All Status");
   const [showForm, setShowForm] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [detailClosed, setDetailClosed] = useState(false);
   const [notice, setNotice] = useState("");
 
   const role = (user?.role || "").toLowerCase();
@@ -45,6 +53,7 @@ function Visitors({ user }) {
       .then((items) => {
         if (items && items.length) {
           setVisitors(items);
+          setCachedData("visitors", items);
           setSelected((prev) => {
             if (prev) {
               const match = items.find((it) => it.id === prev.id);
@@ -59,7 +68,9 @@ function Visitors({ user }) {
 
   useEffect(() => {
     loadVisitors();
-    const interval = window.setInterval(loadVisitors, 6000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) loadVisitors();
+    }, 15000);
     const onFocus = () => loadVisitors();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -109,6 +120,33 @@ function Visitors({ user }) {
       notify(`${selected.name} has been ${status.toLowerCase()}.`);
     } catch (err) {
       notify(err.message || "Failed to update status");
+    }
+  };
+
+  const handleDeleteVisitor = (v) => {
+    setDeleteTarget(v);
+  };
+
+  const confirmDeleteVisitor = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleting(true);
+    try {
+      await apiRequest(`/visitors/${target.id}`, { method: "DELETE" });
+      setVisitors((list) => list.filter((it) => it.id !== target.id));
+      setSelected((prev) => {
+        if (prev?.id === target.id) {
+          return visitors.find((it) => it.id !== target.id) || null;
+        }
+        return prev;
+      });
+      setDeleteTarget(null);
+      notify(`🗑️ Visitor entry ${target.id} (${target.name}) deleted.`);
+      loadVisitors();
+    } catch (err) {
+      notify(`Failed to delete visitor: ${err.message || "Error"}`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -210,7 +248,7 @@ function Visitors({ user }) {
                   <th>Resident / Flat</th>
                   <th>Entry Time</th>
                   <th>Status</th>
-                  <th>Action</th>
+                  <th style={{ minWidth: "125px" }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -218,7 +256,10 @@ function Visitors({ user }) {
                   <tr
                     key={v.id}
                     className={selected?.id === v.id ? "active" : ""}
-                    onClick={() => setSelected(v)}
+                    onClick={() => {
+                      setSelected(v);
+                      setDetailClosed(false);
+                    }}
                   >
                     <td>
                       <b>{v.name}</b>
@@ -233,13 +274,14 @@ function Visitors({ user }) {
                     <td>
                       <em className={`visitor-status ${styleStatus(v.status)}`}>{v.status}</em>
                     </td>
-                    <td>
-                      <div style={{ display: "flex", gap: "6px" }}>
+                    <td style={{ minWidth: "125px" }}>
+                      <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
                         <button
                           title="View details"
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelected(v);
+                            setDetailClosed(false);
                           }}
                         >
                           <Eye size={15} />
@@ -297,6 +339,36 @@ function Visitors({ user }) {
                             <LogOut size={15} />
                           </button>
                         )}
+
+                        {/* Spacer when no gate operation is active so Delete remains aligned in column */}
+                        {isGuardOrAdmin && v.status !== "Approved" && v.status !== "Checked In" && v.status !== "Pending" && (
+                          <div style={{ width: "32px", height: "32px", flexShrink: 0 }} />
+                        )}
+
+                        {/* Delete Visitor Record */}
+                        <button
+                          type="button"
+                          className="btn-delete-visitor"
+                          title="Delete visitor record"
+                          style={{
+                            color: "#f87171",
+                            background: "rgba(239, 68, 68, 0.15)",
+                            border: "1px solid rgba(239, 68, 68, 0.35)",
+                            borderRadius: "7px",
+                            cursor: "pointer",
+                            width: "32px",
+                            height: "32px",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteVisitor(v);
+                          }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -311,7 +383,7 @@ function Visitors({ user }) {
           </footer>
         </section>
 
-        {selected && (
+        {!detailClosed && selected && (
           <aside className="visitor-detail">
             <div className="visitor-detail-head">
               <div>
@@ -319,7 +391,24 @@ function Visitors({ user }) {
                 <h2>{selected.name}</h2>
                 <small>{selected.id}</small>
               </div>
-              <button onClick={() => notify("Visitor details refreshed.")}>
+              <button
+                type="button"
+                title="Close details"
+                onClick={() => setDetailClosed(true)}
+                style={{
+                  background: "rgba(255, 255, 255, 0.08)",
+                  border: "1px solid rgba(255, 255, 255, 0.16)",
+                  borderRadius: "8px",
+                  width: "32px",
+                  height: "32px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "#94a3b8",
+                  cursor: "pointer",
+                  padding: 0,
+                }}
+              >
                 <X size={18} />
               </button>
             </div>
@@ -411,6 +500,30 @@ function Visitors({ user }) {
               >
                 <Phone size={16} /> Contact Resident
               </button>
+
+              <button
+                type="button"
+                className="visitor-delete-btn"
+                title="Delete visitor record"
+                onClick={() => handleDeleteVisitor(selected)}
+                style={{
+                  background: "rgba(239, 68, 68, 0.15)",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
+                  color: "#f87171",
+                  borderRadius: "8px",
+                  padding: "9px 14px",
+                  fontWeight: 600,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "6px",
+                  marginTop: "4px",
+                }}
+              >
+                <Trash2 size={15} /> Delete Visitor Record
+              </button>
             </div>
           </aside>
         )}
@@ -489,6 +602,118 @@ function Visitors({ user }) {
               </button>
             </footer>
           </form>
+        </div>
+      )}
+
+      {/* In-App Visitor Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="visitor-modal-backdrop"
+          style={{ zIndex: 9999 }}
+          onClick={() => !deleting && setDeleteTarget(null)}
+        >
+          <div
+            className="visitor-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "420px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <Trash2 size={20} style={{ color: "#f87171" }} />
+                <h2 style={{ margin: 0, fontSize: "17px" }}>Delete Visitor Record</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => !deleting && setDeleteTarget(null)}
+                disabled={deleting}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#94a3b8",
+                  cursor: "pointer",
+                  padding: 4,
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p style={{ margin: "12px 0 14px", color: "#94a3b8", fontSize: "12px", lineHeight: "1.5" }}>
+              Are you sure you want to delete this visitor entry from the register?
+            </p>
+
+            <div
+              style={{
+                background: "rgba(15, 23, 42, 0.75)",
+                border: "1px solid rgba(239, 68, 68, 0.25)",
+                borderRadius: "10px",
+                padding: "12px 14px",
+                marginBottom: "16px",
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: "8px 12px",
+                fontSize: "11.5px",
+              }}
+            >
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Entry ID</span>
+                <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{deleteTarget.id}</strong>
+              </div>
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Visitor Name</span>
+                <strong style={{ color: "#e2e8f0" }}>{deleteTarget.name}</strong>
+              </div>
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Visiting Flat</span>
+                <strong style={{ color: "#e2e8f0" }}>{deleteTarget.flat} ({deleteTarget.resident})</strong>
+              </div>
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Purpose</span>
+                <strong style={{ color: "#cbd5e1" }}>{deleteTarget.purpose}</strong>
+              </div>
+            </div>
+
+            <p style={{ fontSize: "11px", color: "#fca5a5", margin: "0 0 16px" }}>
+              ⚠️ This will permanently remove the entry from the society visitor logs.
+            </p>
+
+            <footer style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                style={{
+                  background: "rgba(255, 255, 255, 0.08)",
+                  border: "1px solid rgba(255, 255, 255, 0.15)",
+                  color: "#cbd5e1",
+                  borderRadius: "8px",
+                  padding: "9px 16px",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteVisitor}
+                disabled={deleting}
+                style={{
+                  background: "#dc2626",
+                  color: "#fff",
+                  boxShadow: "0 0 14px rgba(220, 38, 38, 0.4)",
+                  padding: "9px 18px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  borderRadius: "8px",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                {deleting ? "Deleting..." : "Delete Record"}
+              </button>
+            </footer>
+          </div>
         </div>
       )}
     </div>

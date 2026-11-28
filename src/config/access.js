@@ -13,10 +13,10 @@ export const ROUTE_ROLES = {
   "/complaints": [ADMIN, RESIDENT, GUARD, MAINTENANCE], // Complaints management
   "/payments": [ADMIN, RESIDENT], // Financial records / own payments
   "/visitors": [ADMIN, RESIDENT, GUARD], // Visitor requests & gate verification
-  "/facilities": [ADMIN, RESIDENT], // Facility management & booking
+  "/facilities": [ADMIN, RESIDENT, GUARD], // Facility management & booking (Guard checks reservations)
   "/community": [ADMIN, RESIDENT],
   "/parking": [ADMIN, RESIDENT, GUARD],
-  "/security": [ADMIN, GUARD, RESIDENT],
+  "/security": [ADMIN, GUARD, RESIDENT, MAINTENANCE],
   "/maintenance": [ADMIN, RESIDENT, MAINTENANCE], // Maintenance tasks
   "/reports": [ADMIN],
 };

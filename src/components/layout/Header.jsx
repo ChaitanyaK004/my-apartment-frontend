@@ -25,7 +25,9 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
   const notificationPopoverRef = useRef(null);
   const navigate = useNavigate();
   // Real notifications from the backend (see context/NotificationsProvider.jsx)
-  const { items, unread: unreadNotifications, markRead, markAllRead, loading, error, toast, dismissToast } = useNotifications();
+  const { items, unread: unreadNotifications, markRead, markAllRead, loading, error, toast, dismissToast, triggerSos } = useNotifications();
+  const isAdmin = user?.role === "Admin" || user?.role?.toLowerCase() === "admin";
+  const isGuard = user?.role === "Security Guard" || user?.role === "Guard" || user?.role === "guard";
   const previewNotifications = items.slice(0, 8);
   const openNotification = (item) => {
     markRead(item.id);

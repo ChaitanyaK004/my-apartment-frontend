@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Building2,
   CheckCircle2,
+  Cloud,
   Eye,
   EyeOff,
   Home,
@@ -14,8 +15,8 @@ import {
 } from "lucide-react";
 import AuthIntro from "../components/auth/AuthIntro";
 import ApartmentLogo from "../components/common/ApartmentLogo";
-import { apiRequest } from "../services/api";
 import ServerConfigModal from "../components/common/ServerConfigModal";
+import { DEFAULT_API_URL, apiRequest, getServerLabel, setApiUrl, warmServer } from "../services/api";
 import "./Login.css";
 
 const ROLE_OPTIONS = [
@@ -67,7 +68,12 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
   const [password, setPassword] = useState(ROLE_OPTIONS[0].demoPassword);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
-  const [isServerModalOpen, setIsServerModalOpen] = useState(false);
+  const [showServerModal, setShowServerModal] = useState(false);
+
+  // Wake up Render Cloud server while user views the login screen
+  useEffect(() => {
+    warmServer();
+  }, []);
 
   const selectRole = (item) => {
     setSelectedRole(item);
@@ -108,6 +114,17 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
       <AuthIntro />
 
       <section className="login-panel">
+        <div className="login-panel-topbar">
+          <button
+            type="button"
+            className="login-server-pill-btn"
+            onClick={() => setShowServerModal(true)}
+            title="Configure Server Connection"
+          >
+            <Server size={14} />
+            <span>Server: <strong>{getServerLabel()}</strong></span>
+          </button>
+        </div>
         <div className="login-welcome-note-wrap">
           <span className="login-welcome-line" />
           <p className="login-welcome-note">WELCOME TO OUR COMMUNITY</p>
@@ -127,6 +144,23 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
           <div className="login-card-heading">
             <h2>Welcome Back</h2>
             <p>Select your role and login to access your portal</p>
+          </div>
+
+          <div className="login-server-status-bar">
+            <div className="login-server-info">
+              <span className="login-server-dot" />
+              <span className="login-server-label">Server:</span>
+              <strong className="login-server-name">{getServerLabel()}</strong>
+            </div>
+            <button
+              type="button"
+              className="login-server-change-btn"
+              onClick={() => setShowServerModal(true)}
+              title="Change server connection"
+            >
+              <Server size={12} />
+              <span>Configure</span>
+            </button>
           </div>
 
           <div className="login-roles-header">
@@ -202,9 +236,33 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
           </label>
 
           {error && (
-            <p className="login-error" role="alert">
-              {error}
-            </p>
+            <div className="login-error-wrapper">
+              <p className="login-error" role="alert">
+                {error}
+              </p>
+              <div className="login-error-actions">
+                <button
+                  type="button"
+                  className="login-error-cloud-btn"
+                  onClick={() => {
+                    setApiUrl(DEFAULT_API_URL);
+                    setError("");
+                    window.location.reload();
+                  }}
+                >
+                  <Cloud size={13} />
+                  <span>Switch to Cloud Server (Online)</span>
+                </button>
+                <button
+                  type="button"
+                  className="login-error-server-btn"
+                  onClick={() => setShowServerModal(true)}
+                >
+                  <Server size={13} />
+                  <span>Configure Server</span>
+                </button>
+              </div>
+            </div>
           )}
 
           <div className="login-row">
@@ -231,18 +289,17 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
           <button
             type="button"
             className="login-server-btn"
-            onClick={() => setIsServerModalOpen(true)}
+            onClick={() => setShowServerModal(true)}
           >
-            <Server size={14} />
-            <span>Server / Mobile Connection Settings</span>
+            <Server size={14} /> Server: <strong>{getServerLabel()}</strong> (Change)
           </button>
-
-          <ServerConfigModal
-            isOpen={isServerModalOpen}
-            onClose={() => setIsServerModalOpen(false)}
-          />
         </form>
       </section>
+
+      <ServerConfigModal
+        isOpen={showServerModal}
+        onClose={() => setShowServerModal(false)}
+      />
     </main>
   );
 }

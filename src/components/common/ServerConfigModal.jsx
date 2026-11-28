@@ -1,6 +1,23 @@
 import { useState } from "react";
-import { Server, Wifi, CheckCircle2, AlertCircle, RefreshCw, X } from "lucide-react";
-import { getApiUrl, setApiUrl, testApiConnection } from "../../services/api";
+import {
+  Server,
+  Wifi,
+  Cloud,
+  Monitor,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import {
+  DEFAULT_API_URL,
+  LOCAL_WIFI_API_URL,
+  LOCAL_PC_API_URL,
+  getApiUrl,
+  setApiUrl,
+  testApiConnection,
+  getServerLabel,
+} from "../../services/api";
 import "./ServerConfigModal.css";
 
 export default function ServerConfigModal({ isOpen, onClose }) {
@@ -13,32 +30,67 @@ function ServerConfigModalDialog({ onClose }) {
   const [status, setStatus] = useState(null); // { type: 'success' | 'error' | 'loading', message: '' }
   const [testing, setTesting] = useState(false);
 
+  const presets = [
+    {
+      id: "render",
+      title: "Render Cloud Server",
+      badge: "Permanent / Online",
+      badgeColor: "#a855f7",
+      icon: Cloud,
+      url: DEFAULT_API_URL,
+      note: "Online 24/7. Works on Mobile Data, Wi-Fi & anywhere.",
+    },
+    {
+      id: "wifi",
+      title: "Local PC Wi-Fi",
+      badge: "Fast Local",
+      badgeColor: "#10b981",
+      icon: Wifi,
+      url: LOCAL_WIFI_API_URL,
+      note: "Connect to PC backend when phone and laptop share the same Wi-Fi.",
+    },
+    {
+      id: "localhost",
+      title: "PC Localhost",
+      badge: "Browser Only",
+      badgeColor: "#3b82f6",
+      icon: Monitor,
+      url: LOCAL_PC_API_URL,
+      note: "For direct web browser development on PC.",
+    },
+  ];
+
   const handleTest = async (testUrl) => {
     const target = testUrl || url;
     setTesting(true);
-    setStatus({ type: "loading", message: "Connecting to server..." });
+    setStatus({ type: "loading", message: `Connecting to ${target}...` });
     const result = await testApiConnection(target);
     setTesting(false);
 
     if (result.ok) {
       setStatus({
         type: "success",
-        message: `Connected successfully! (Database: ${result.data?.db || "online"})`,
+        message: `Connected successfully! (Database: ${result.data?.database || result.data?.db || "connected"}, Version: ${result.data?.version || "2.0.0"})`,
       });
     } else {
       setStatus({
         type: "error",
-        message: `Connection failed: ${result.error || "No response"}. Make sure the backend is running and reachable.`,
+        message: `Connection failed: ${result.error || "No response"}. Ensure backend is running and URL is reachable.`,
       });
     }
   };
 
+  const handleSelectPreset = (presetUrl) => {
+    setUrl(presetUrl);
+    handleTest(presetUrl);
+  };
+
   const handleSave = () => {
     setApiUrl(url);
-    setStatus({ type: "success", message: "Saved! Reloading page..." });
+    setStatus({ type: "success", message: "Saved! Connecting to server..." });
     setTimeout(() => {
       window.location.reload();
-    }, 700);
+    }, 600);
   };
 
   const handleReset = () => {
@@ -56,7 +108,7 @@ function ServerConfigModalDialog({ onClose }) {
             <Server size={22} className="server-icon" />
             <div>
               <h3>Server Connection Settings</h3>
-              <p>Configure backend API address for Web &amp; Mobile App</p>
+              <p>Configure backend API address for Mobile App &amp; Web</p>
             </div>
           </div>
           <button className="server-modal-close" onClick={onClose} aria-label="Close modal">
@@ -65,54 +117,56 @@ function ServerConfigModalDialog({ onClose }) {
         </div>
 
         <div className="server-modal-body">
+          <div className="server-current-pill">
+            <span>Current Active:</span>
+            <strong>{getServerLabel(url)}</strong>
+            <code>{url}</code>
+          </div>
+
+          <div className="server-presets-section">
+            <span className="server-section-label">Select Server Preset:</span>
+            <div className="server-preset-grid">
+              {presets.map((preset) => {
+                const Icon = preset.icon;
+                const isSelected = url.trim().replace(/\/+$/, "") === preset.url.replace(/\/+$/, "");
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`server-preset-card ${isSelected ? "selected" : ""}`}
+                    onClick={() => handleSelectPreset(preset.url)}
+                  >
+                    <div className="preset-card-left">
+                      <span className="preset-icon-wrap" style={{ background: `${preset.badgeColor}22`, color: preset.badgeColor }}>
+                        <Icon size={18} />
+                      </span>
+                      <div className="preset-card-text">
+                        <div className="preset-card-title-row">
+                          <strong>{preset.title}</strong>
+                          <span className="preset-badge" style={{ borderColor: preset.badgeColor, color: preset.badgeColor }}>
+                            {preset.badge}
+                          </span>
+                        </div>
+                        <p>{preset.note}</p>
+                        <code className="preset-url">{preset.url}</code>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <label className="server-field-label">
-            <span>API Server URL</span>
+            <span>Or Enter Custom API Server URL:</span>
             <input
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="e.g. http://192.168.1.3:5001/api"
+              placeholder="e.g. http://10.104.19.183:5001/api or https://..."
               className="server-input"
             />
           </label>
-
-          <div className="server-quick-buttons">
-            <span className="quick-label">Quick select:</span>
-            <button
-              type="button"
-              className="quick-btn"
-              style={{ background: "#713de2", color: "#fff", fontWeight: 700 }}
-              onClick={() => {
-                const u = "https://my-apartment-backend.onrender.com/api";
-                setUrl(u);
-                handleTest(u);
-              }}
-            >
-              ☁️ Render Cloud (Permanent)
-            </button>
-            <button
-              type="button"
-              className="quick-btn"
-              onClick={() => {
-                const u = "http://192.168.1.3:5001/api";
-                setUrl(u);
-                handleTest(u);
-              }}
-            >
-              Wi-Fi Phone (192.168.1.3)
-            </button>
-            <button
-              type="button"
-              className="quick-btn"
-              onClick={() => {
-                const u = "http://localhost:5001/api";
-                setUrl(u);
-                handleTest(u);
-              }}
-            >
-              PC (Localhost)
-            </button>
-          </div>
 
           {status && (
             <div className={`server-status-box status-${status.type}`}>
@@ -126,7 +180,7 @@ function ServerConfigModalDialog({ onClose }) {
           <div className="server-info-note">
             <Wifi size={16} />
             <span>
-              <strong>Mobile Tip:</strong> When using on a mobile phone, connect to Wi-Fi and use <code>http://192.168.1.3:5001/api</code>, or use <strong>Cloud Tunnel</strong> if on mobile data.
+              <strong>Mobile Tip:</strong> On phone mobile data (4G/5G), select <strong>Render Cloud Server</strong>. If phone is on home Wi-Fi with your PC, you can also select <strong>Local PC Wi-Fi</strong>.
             </span>
           </div>
         </div>

@@ -9,7 +9,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest } from "../../services/api";
+import { broadcastEmergencySos } from "../../utils/emergencySync";
 
 const EMERGENCY_TYPES = [
   { id: "Medical Emergency", label: "Medical Emergency", icon: HeartPulse, color: "#f87171" },
@@ -21,47 +21,51 @@ const EMERGENCY_TYPES = [
 
 export default function EmergencySosModal({ isOpen, onClose, user, onAlertSent }) {
   const [selectedType, setSelectedType] = useState("Medical Emergency");
-  const [location, setLocation] = useState(user?.flat ? `Flat ${user.flat}` : "Society Premises");
+  const isGuard = user?.role === "Security Guard" || user?.role === "Guard" || user?.role === "guard";
+  const [location, setLocation] = useState(
+    user?.flat
+      ? `Flat ${user.flat}`
+      : isGuard
+      ? "Security Gate / Main Desk"
+      : "Society Premises"
+  );
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if (!location.trim()) {
       setError("Please specify your location");
       return;
     }
+    setError("");
+    setConfirmOpen(true);
+  };
 
-    if (
-      !window.confirm(
-        `🚨 Are you sure you want to trigger a society-wide EMERGENCY ALERT for "${selectedType}" at ${location}?\n\nThis will ring a loud siren on EVERY user's device and alert security immediately.`
-      )
-    ) {
-      return;
-    }
-
+  const handleConfirmBroadcast = async () => {
     setSending(true);
     setError("");
 
     try {
-      const res = await apiRequest("/security/emergency", {
-        method: "POST",
-        body: JSON.stringify({
-          emergencyType: selectedType,
-          location: location.trim(),
-          message:
-            message.trim() ||
-            `EMERGENCY ALERT: ${selectedType} reported at ${location.trim()} by ${user?.name || "Resident"}!`,
-        }),
+      const res = await broadcastEmergencySos({
+        emergencyType: selectedType,
+        location: location.trim(),
+        message:
+          message.trim() ||
+          `EMERGENCY ALERT: ${selectedType} reported at ${location.trim()} by ${user?.name || "Resident"}!`,
+        user,
       });
 
       if (onAlertSent) onAlertSent(res);
+      setConfirmOpen(false);
       onClose();
     } catch (err) {
       setError(err.message || "Failed to broadcast emergency alert");
+      setConfirmOpen(false);
     } finally {
       setSending(false);
     }
@@ -120,7 +124,7 @@ export default function EmergencySosModal({ isOpen, onClose, user, onAlertSent }
                 TRIGGER EMERGENCY SOS
               </h2>
               <span style={{ fontSize: "10.5px", color: "#fca5a5" }}>
-                Broadcasts instantly to all residents &amp; security
+                Broadcasts instantly to all Residents, Maintenance Team, Security &amp; Admins
               </span>
             </div>
           </div>
@@ -257,7 +261,7 @@ export default function EmergencySosModal({ isOpen, onClose, user, onAlertSent }
         >
           <Radio size={14} style={{ color: "#ef4444", flexShrink: 0 }} />
           <span>
-            This alert sounds an audible siren on all connected society devices and notifies emergency staff.
+            This alert sounds an audible siren on all connected society devices and notifies all members immediately.
           </span>
         </div>
 
@@ -305,6 +309,118 @@ export default function EmergencySosModal({ isOpen, onClose, user, onAlertSent }
           </button>
         </div>
       </form>
+
+      {confirmOpen && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 999999,
+            background: "rgba(0, 0, 0, 0.85)",
+            backdropFilter: "blur(8px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+          }}
+          onClick={() => !sending && setConfirmOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: "420px",
+              background: "linear-gradient(145deg, #1f0b10, #130306)",
+              border: "2px solid #ef4444",
+              borderRadius: "16px",
+              padding: "24px",
+              boxShadow: "0 25px 60px rgba(0, 0, 0, 0.8), 0 0 40px rgba(239, 68, 68, 0.4)",
+              color: "#fff",
+              textAlign: "center",
+            }}
+          >
+            <div
+              style={{
+                width: "56px",
+                height: "56px",
+                borderRadius: "50%",
+                background: "rgba(239, 68, 68, 0.2)",
+                border: "2px solid #ef4444",
+                display: "grid",
+                placeItems: "center",
+                margin: "0 auto 16px",
+                color: "#ef4444",
+              }}
+            >
+              <AlertTriangle size={28} />
+            </div>
+            <h3 style={{ fontSize: "18px", fontWeight: 700, margin: "0 0 8px", color: "#fecaca" }}>
+              Confirm Society-Wide Emergency?
+            </h3>
+            <p style={{ fontSize: "12px", color: "#cbd5e1", lineHeight: 1.5, margin: "0 0 16px" }}>
+              Are you sure you want to broadcast an emergency for <strong>{selectedType}</strong> at <strong>{location}</strong>?
+            </p>
+            <div
+              style={{
+                background: "rgba(239, 68, 68, 0.12)",
+                border: "1px solid rgba(239, 68, 68, 0.25)",
+                borderRadius: "10px",
+                padding: "10px 12px",
+                fontSize: "11px",
+                color: "#fca5a5",
+                marginBottom: "20px",
+                textAlign: "left",
+              }}
+            >
+              ⚠️ This will sound an audible siren alarm and broadcast an emergency alert to all Residents, Maintenance Team, Security Personnel, and Admins immediately.
+            </div>
+            <div style={{ display: "flex", gap: "10px" }}>
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                disabled={sending}
+                style={{
+                  flex: 1,
+                  padding: "11px",
+                  borderRadius: "9px",
+                  background: "#1e293b",
+                  border: "1px solid #334155",
+                  color: "#94a3b8",
+                  fontWeight: 600,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmBroadcast}
+                disabled={sending}
+                style={{
+                  flex: 1.5,
+                  padding: "11px",
+                  borderRadius: "9px",
+                  background: "linear-gradient(135deg, #ef4444, #b91c1c)",
+                  border: "none",
+                  color: "#fff",
+                  fontWeight: 700,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                  boxShadow: "0 4px 14px rgba(239, 68, 68, 0.4)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "6px",
+                }}
+              >
+                <AlertTriangle size={14} />
+                {sending ? "Broadcasting..." : "YES, BROADCAST NOW"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

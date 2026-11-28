@@ -11,8 +11,13 @@ import {
   X,
   Radio,
   ExternalLink,
+  CheckCircle2,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import {
+  isAdminOrSecurityRole,
+  resolveSocietyEmergency,
+} from "../../utils/emergencySync";
 import {
   playEmergencySiren,
   stopEmergencySiren,
@@ -21,13 +26,19 @@ import {
 
 export default function EmergencyAlertOverlay({ alert, onClose, user }) {
   const [isMuted, setIsMuted] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const navigate = useNavigate();
+
+  const isAdminOrGuard = isAdminOrSecurityRole(user?.role);
 
   useEffect(() => {
     if (alert) {
-      // Start siren sound immediately
+      // Siren sound plays for all roles when the emergency window opens
       playEmergencySiren();
       setIsMuted(false);
+    } else {
+      stopEmergencySiren();
+      setIsMuted(true);
     }
     return () => {
       stopEmergencySiren();
@@ -54,13 +65,25 @@ export default function EmergencyAlertOverlay({ alert, onClose, user }) {
     navigate("/security");
   };
 
-  if (!alert) return null;
+  const handleResolveDirectly = async () => {
+    setResolving(true);
+    try {
+      stopEmergencySiren();
+      await resolveSocietyEmergency({
+        incident: alert,
+        user,
+        actionTaken: `Emergency resolved and cleared by ${user?.name || "Security Staff"}.`,
+      });
+      if (onClose) onClose();
+    } catch (e) {
+      console.error("Resolve emergency error:", e);
+      if (onClose) onClose();
+    } finally {
+      setResolving(false);
+    }
+  };
 
-  const isAdminOrGuard =
-    user?.role === "Admin" ||
-    user?.role === "Security Guard" ||
-    user?.role === "Guard" ||
-    user?.role?.toLowerCase() === "admin";
+  if (!alert) return null;
 
   return (
     <div
@@ -292,7 +315,7 @@ export default function EmergencyAlertOverlay({ alert, onClose, user }) {
         </div>
 
         {/* Action Buttons */}
-        <div style={{ display: "flex", gap: "10px" }}>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           <button
             onClick={handleClose}
             style={{
@@ -312,26 +335,50 @@ export default function EmergencyAlertOverlay({ alert, onClose, user }) {
 
           {isAdminOrGuard && (
             <button
-              onClick={handleGoToSecurity}
+              onClick={handleResolveDirectly}
+              disabled={resolving}
               style={{
-                flex: 1,
+                flex: 1.2,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 gap: "6px",
                 padding: "12px",
                 borderRadius: "10px",
-                background: "linear-gradient(105deg, #ef4444, #dc2626)",
+                background: "linear-gradient(135deg, #10b981, #059669)",
                 border: "none",
                 color: "#fff",
                 fontSize: "13px",
                 fontWeight: 800,
-                cursor: "pointer",
-                boxShadow: "0 0 15px rgba(239, 68, 68, 0.5)",
+                cursor: resolving ? "wait" : "pointer",
+                boxShadow: "0 0 15px rgba(16, 185, 129, 0.45)",
               }}
             >
-              <ExternalLink size={15} />
-              Open Incident Console
+              <CheckCircle2 size={16} />
+              {resolving ? "Resolving…" : "Resolve Emergency"}
+            </button>
+          )}
+
+          {isAdminOrGuard && (
+            <button
+              onClick={handleGoToSecurity}
+              style={{
+                padding: "12px 14px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                borderRadius: "10px",
+                background: "rgba(255, 255, 255, 0.08)",
+                border: "1px solid rgba(255, 255, 255, 0.2)",
+                color: "#f87171",
+                fontSize: "12px",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+              title="Open full Security Management page"
+            >
+              <ExternalLink size={14} /> Console
             </button>
           )}
         </div>

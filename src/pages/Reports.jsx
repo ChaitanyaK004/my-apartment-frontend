@@ -14,6 +14,7 @@ import {
   Download,
 } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import "./Reports.css";
 
 const collectionHistory = [
@@ -27,30 +28,42 @@ const collectionHistory = [
 
 export default function Reports() {
   const [period, setPeriod] = useState("This Month");
-  const [residents, setResidents] = useState([]);
-  const [paymentSummary, setPaymentSummary] = useState(null);
-  const [complaintStats, setComplaintStats] = useState({ resolved: 35, progress: 10, pending: 3 });
-  const [facilityUsage, setFacilityUsage] = useState([
-    ["Badminton Court", 42],
-    ["Gym", 36],
-    ["Swimming Pool", 28],
-    ["Club House", 19],
-    ["Rooftop Garden", 15],
-  ]);
-  const [securityStats, setSecurityStats] = useState({ visitorsInside: 15, pendingVisitors: 3, totalToday: 18 });
+  const [residents, setResidents] = useState(() => getCachedData("residents", []));
+  const [paymentSummary, setPaymentSummary] = useState(() => getCachedData("reports_payment_summary", null));
+  const [complaintStats, setComplaintStats] = useState(() =>
+    getCachedData("reports_complaint_stats", { resolved: 35, progress: 10, pending: 3 })
+  );
+  const [facilityUsage, setFacilityUsage] = useState(() =>
+    getCachedData("reports_facility_usage", [
+      ["Badminton Court", 42],
+      ["Gym", 36],
+      ["Swimming Pool", 28],
+      ["Club House", 19],
+      ["Rooftop Garden", 15],
+    ])
+  );
+  const [securityStats, setSecurityStats] = useState(() =>
+    getCachedData("reports_security_stats", { visitorsInside: 15, pendingVisitors: 3, totalToday: 18 })
+  );
 
   useEffect(() => {
     // 1. Fetch real residents count
     apiRequest("/residents")
       .then((data) => {
-        if (Array.isArray(data)) setResidents(data);
+        if (Array.isArray(data)) {
+          setResidents(data);
+          setCachedData("residents", data);
+        }
       })
       .catch(() => {});
 
     // 2. Fetch payments financial summary
     apiRequest("/payments/summary")
       .then((data) => {
-        if (data) setPaymentSummary(data);
+        if (data) {
+          setPaymentSummary(data);
+          setCachedData("reports_payment_summary", data);
+        }
       })
       .catch(() => {});
 
@@ -61,7 +74,9 @@ export default function Reports() {
           const resolved = data.filter((c) => c.status === "Resolved").length;
           const progress = data.filter((c) => c.status === "In Progress").length;
           const pending = data.filter((c) => c.status === "Pending").length;
-          setComplaintStats({ resolved, progress, pending });
+          const next = { resolved, progress, pending };
+          setComplaintStats(next);
+          setCachedData("reports_complaint_stats", next);
         }
       })
       .catch(() => {});
@@ -76,7 +91,10 @@ export default function Reports() {
             counts[name] = (counts[name] || 0) + 1;
           });
           const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-          if (sorted.length) setFacilityUsage(sorted);
+          if (sorted.length) {
+            setFacilityUsage(sorted);
+            setCachedData("reports_facility_usage", sorted);
+          }
         }
       })
       .catch(() => {});
@@ -85,11 +103,13 @@ export default function Reports() {
     apiRequest("/security/summary")
       .then((data) => {
         if (data) {
-          setSecurityStats({
+          const next = {
             visitorsInside: data.visitorsInside ?? 15,
             pendingVisitors: data.pendingVisitors ?? 3,
             totalToday: (data.visitorsInside || 0) + (data.pendingVisitors || 0) + 8,
-          });
+          };
+          setSecurityStats(next);
+          setCachedData("reports_security_stats", next);
         }
       })
       .catch(() => {});

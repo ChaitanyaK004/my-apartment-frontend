@@ -21,6 +21,7 @@ import {
   Hourglass,
 } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import "./Calendar.css";
 
 const categories = [
@@ -69,14 +70,54 @@ function parseEventDate(rawDate) {
   return null;
 }
 
+// Helper to determine if an event or booking date/time is in the past
+function isPastEvent(evt) {
+  if (!evt) return false;
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  const rawDate = evt.raw?.date || evt.date;
+  if (rawDate && typeof rawDate === "string") {
+    const m = rawDate.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) {
+      const evtDateStr = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+      if (evtDateStr < todayStr) return true;
+      if (evtDateStr > todayStr) return false;
+    }
+  } else if (typeof evt.year === "number" && typeof evt.month === "number" && typeof evt.day === "number") {
+    const evtDateStr = `${evt.year}-${String(evt.month + 1).padStart(2, "0")}-${String(evt.day).padStart(2, "0")}`;
+    if (evtDateStr < todayStr) return true;
+    if (evtDateStr > todayStr) return false;
+  }
+
+  // If on the same date, check if time slot has passed
+  const timeStr = evt.time || evt.slot || evt.raw?.slot;
+  if (timeStr && typeof timeStr === "string") {
+    const parts = timeStr.split(/–|-/);
+    const endStr = (parts.length >= 2 ? parts[1] : parts[0]).trim();
+    const tm = endStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (tm) {
+      let hours = parseInt(tm[1], 10);
+      const mins = parseInt(tm[2], 10);
+      const ampm = tm[3]?.toUpperCase();
+      if (ampm === "PM" && hours < 12) hours += 12;
+      if (ampm === "AM" && hours === 12) hours = 0;
+      const slotEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, mins, 0);
+      if (now > slotEnd) return true;
+    }
+  }
+
+  return false;
+}
+
 export default function Calendar({ user }) {
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin" || user?.role === "Admin" || user?.role === "secretary";
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState(() => new Date().getDate());
   const [category, setCategory] = useState("All Events");
-  const [bookings, setBookings] = useState([]);
-  const [notices, setNotices] = useState([]);
+  const [bookings, setBookings] = useState(() => getCachedData("cal_bookings", []));
+  const [notices, setNotices] = useState(() => getCachedData("notices", []));
   const [customMeetings, setCustomMeetings] = useState(() => {
     try {
       const stored = JSON.parse(localStorage.getItem("smartSocietyCalendarEvents")) || [];
@@ -90,8 +131,13 @@ export default function Calendar({ user }) {
   const [showMeetingModal, setShowMeetingModal] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [notice, setNotice] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !getCachedData("cal_bookings", []).length && !getCachedData("notices", []).length);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelBookingTarget, setCancelBookingTarget] = useState(null);
+  const [rejectBookingTarget, setRejectBookingTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [deleteMeetingTarget, setDeleteMeetingTarget] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
   // Meeting Form State (Admin Only)
   const [meetingTitle, setMeetingTitle] = useState("");
@@ -109,14 +155,18 @@ export default function Calendar({ user }) {
 
   // Load real-time bookings & notices from backend
   const loadData = () => {
-    setLoading(true);
+    if (!bookings.length && !notices.length) setLoading(true);
     Promise.all([
       apiRequest("/facilities/bookings").catch(() => []),
       apiRequest("/notices").catch(() => []),
     ])
       .then(([bookingsData, noticesData]) => {
-        setBookings(Array.isArray(bookingsData) ? bookingsData : []);
-        setNotices(Array.isArray(noticesData) ? noticesData : []);
+        const cleanBookings = Array.isArray(bookingsData) ? bookingsData : [];
+        const cleanNotices = Array.isArray(noticesData) ? noticesData : [];
+        setBookings(cleanBookings);
+        setNotices(cleanNotices);
+        setCachedData("cal_bookings", cleanBookings);
+        setCachedData("notices", cleanNotices);
         setLoading(false);
       })
       .catch((err) => {
@@ -323,10 +373,23 @@ export default function Calendar({ user }) {
   };
 
   // Admin / Resident Cancel Facility Booking
-  const handleCancelBooking = async (booking) => {
-    if (!window.confirm(`Are you sure you want to cancel the booking for "${booking.facilityName || booking.title}" on ${booking.day} ${monthNames[month]}?`)) {
+  const handleCancelBooking = (booking) => {
+    if (isPastEvent(booking)) {
+      notify("Past events and bookings cannot be cancelled. Only future reservations can be cancelled.");
       return;
     }
+    setCancelBookingTarget(booking);
+  };
+
+  const confirmCancelBooking = async () => {
+    if (!cancelBookingTarget) return;
+    const booking = cancelBookingTarget;
+    if (isPastEvent(booking)) {
+      notify("Past events and bookings cannot be cancelled. Only future reservations can be cancelled.");
+      setCancelBookingTarget(null);
+      return;
+    }
+    setActionLoading(true);
     try {
       await apiRequest(`/facilities/bookings/${booking.raw?.id || booking.id}/cancel`, {
         method: "PATCH",
@@ -336,13 +399,20 @@ export default function Calendar({ user }) {
       );
       setSelectedEvent(null);
       notify("Facility booking has been cancelled.");
+      setCancelBookingTarget(null);
     } catch (err) {
       notify(err.message || "Failed to cancel booking");
+    } finally {
+      setActionLoading(false);
     }
   };
 
   // Admin Approve Facility Booking
   const handleApproveBooking = async (booking) => {
+    if (isPastEvent(booking)) {
+      notify("Cannot approve a past booking request. You can only decline expired requests.");
+      return;
+    }
     try {
       await apiRequest(`/facilities/bookings/${booking.raw?.id || booking.id}/approve`, {
         method: "PATCH",
@@ -360,9 +430,16 @@ export default function Calendar({ user }) {
   };
 
   // Admin Reject Facility Booking
-  const handleRejectBooking = async (booking) => {
-    const reason = window.prompt("Reason for rejecting booking (optional):", "Slot unavailable / society maintenance");
-    if (reason === null) return;
+  const handleRejectBooking = (booking) => {
+    setRejectReason("Slot unavailable / society maintenance");
+    setRejectBookingTarget(booking);
+  };
+
+  const confirmRejectBooking = async () => {
+    if (!rejectBookingTarget) return;
+    const booking = rejectBookingTarget;
+    const reason = rejectReason.trim() || "Slot unavailable / society maintenance";
+    setActionLoading(true);
     try {
       await apiRequest(`/facilities/bookings/${booking.raw?.id || booking.id}/reject`, {
         method: "PATCH",
@@ -373,14 +450,27 @@ export default function Calendar({ user }) {
       );
       setSelectedEvent(null);
       notify(`Booking for ${booking.title} marked as Rejected.`);
+      setRejectBookingTarget(null);
     } catch (err) {
       notify(err.message || "Failed to reject booking");
+    } finally {
+      setActionLoading(false);
     }
   };
 
   // Delete / Cancel Meeting (Admin)
-  const handleDeleteMeeting = async (meeting) => {
-    if (!window.confirm(`Are you sure you want to cancel and remove meeting "${meeting.title}"?`)) return;
+  const handleDeleteMeeting = (meeting) => {
+    if (isPastEvent(meeting)) {
+      notify("Past society meetings cannot be removed or cancelled. They remain as historical records.");
+      return;
+    }
+    setDeleteMeetingTarget(meeting);
+  };
+
+  const confirmDeleteMeeting = async () => {
+    if (!deleteMeetingTarget) return;
+    const meeting = deleteMeetingTarget;
+    setActionLoading(true);
     const updated = customMeetings.filter((c) => c.id !== meeting.id);
     setCustomMeetings(updated);
     try {
@@ -393,7 +483,9 @@ export default function Calendar({ user }) {
     }
 
     setSelectedEvent(null);
-    notify("Meeting removed from society calendar.");
+    notify(`Meeting "${meeting.title}" removed.`);
+    setDeleteMeetingTarget(null);
+    setActionLoading(false);
   };
 
   // Build the 7-day grid cells
@@ -605,8 +697,10 @@ export default function Calendar({ user }) {
               const isBooking = evt.type === "booking";
               const isMeeting = evt.type === "meeting";
               const isPending = evt.status === "Pending";
+              const isPast = isPastEvent(evt);
               const canCancelBooking =
                 isBooking &&
+                !isPast &&
                 (isAdmin || (user?.flat && evt.flat && user.flat.toUpperCase() === evt.flat.toUpperCase()));
 
               return (
@@ -648,19 +742,21 @@ export default function Calendar({ user }) {
                     {/* Admin Approval Quick Action for Pending Bookings */}
                     {isAdmin && isBooking && isPending && (
                       <div className="cal-inline-approval">
-                        <button
-                          type="button"
-                          className="cal-btn-approve-sm"
-                          onClick={() => handleApproveBooking(evt)}
-                        >
-                          Approve
-                        </button>
+                        {!isPast && (
+                          <button
+                            type="button"
+                            className="cal-btn-approve-sm"
+                            onClick={() => handleApproveBooking(evt)}
+                          >
+                            Approve
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="cal-btn-reject-sm"
                           onClick={() => handleRejectBooking(evt)}
                         >
-                          Reject
+                          {isPast ? "Decline" : "Reject"}
                         </button>
                       </div>
                     )}
@@ -675,7 +771,7 @@ export default function Calendar({ user }) {
                       </button>
                     )}
 
-                    {isAdmin && isMeeting && (
+                    {isAdmin && isMeeting && !isPast && (
                       <button
                         type="button"
                         className="cal-btn-text-danger"
@@ -977,17 +1073,36 @@ export default function Calendar({ user }) {
             <div className="cal-modal-actions">
               {/* Approval controls for Admin if Booking is Pending */}
               {isAdmin && selectedEvent.type === "booking" && selectedEvent.status === "Pending" && (
-                <button
-                  type="button"
-                  className="cal-btn-approve"
-                  onClick={() => handleApproveBooking(selectedEvent)}
-                >
-                  Approve Booking
-                </button>
+                !isPastEvent(selectedEvent) ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cal-btn-approve"
+                      onClick={() => handleApproveBooking(selectedEvent)}
+                    >
+                      Approve Booking
+                    </button>
+                    <button
+                      type="button"
+                      className="cal-btn-danger"
+                      onClick={() => handleRejectBooking(selectedEvent)}
+                    >
+                      Reject Booking
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="cal-btn-danger"
+                    onClick={() => handleRejectBooking(selectedEvent)}
+                  >
+                    Decline (Expired)
+                  </button>
+                )
               )}
 
-              {/* Cancel Facility Booking if Owner or Admin */}
-              {selectedEvent.type === "booking" && (isAdmin || user?.flat === selectedEvent.flat) && (
+              {/* Cancel Facility Booking if Owner or Admin - FUTURE ONLY */}
+              {selectedEvent.type === "booking" && (isAdmin || user?.flat === selectedEvent.flat) && !isPastEvent(selectedEvent) && (
                 <button
                   type="button"
                   className="cal-btn-danger"
@@ -997,8 +1112,8 @@ export default function Calendar({ user }) {
                 </button>
               )}
 
-              {/* Remove Meeting (Admin only) */}
-              {isAdmin && selectedEvent.type === "meeting" && (
+              {/* Remove Meeting (Admin only - Future only) */}
+              {isAdmin && selectedEvent.type === "meeting" && !isPastEvent(selectedEvent) && (
                 <button
                   type="button"
                   className="cal-btn-danger"
@@ -1016,6 +1131,185 @@ export default function Calendar({ user }) {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Centered Cancel Booking Confirmation Modal */}
+      {cancelBookingTarget && (
+        <div
+          className="cal-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !actionLoading && setCancelBookingTarget(null)}
+        >
+          <div
+            className="cal-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "420px", textAlign: "center" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                  <X size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>Cancel Booking</h2>
+              </div>
+              <button type="button" onClick={() => !actionLoading && setCancelBookingTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+              <p>Are you sure you want to cancel this facility reservation?</p>
+              <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{cancelBookingTarget.facilityName || cancelBookingTarget.title}</strong>
+                <div style={{ color: "#94a3b8", marginTop: "4px" }}>Date: {cancelBookingTarget.day} {monthNames[month]}</div>
+              </div>
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+              <button
+                type="button"
+                onClick={() => setCancelBookingTarget(null)}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Keep Booking
+              </button>
+              <button
+                type="button"
+                onClick={confirmCancelBooking}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {actionLoading ? "Cancelling..." : "Cancel Booking"}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Centered Admin Reject Booking Modal */}
+      {rejectBookingTarget && (
+        <div
+          className="cal-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !actionLoading && setRejectBookingTarget(null)}
+        >
+          <div
+            className="cal-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "460px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(245, 158, 11, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#f59e0b" }}>
+                  <X size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#fbbf24" }}>Reject Facility Booking</h2>
+              </div>
+              <button type="button" onClick={() => !actionLoading && setRejectBookingTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "16px 0", color: "#cbd5e1", fontSize: "13px" }}>
+              <p style={{ margin: "0 0 10px" }}>State the reason for rejecting this booking:</p>
+              <div style={{ padding: "10px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", fontSize: "12px", marginBottom: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{rejectBookingTarget.title}</strong>
+              </div>
+              <label style={{ display: "block", color: "#94a3b8", fontSize: "11.5px", marginBottom: "6px" }}>Rejection Reason</label>
+              <input
+                type="text"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Slot unavailable / society maintenance"
+                style={{
+                  width: "100%",
+                  height: "40px",
+                  padding: "0 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #305077",
+                  background: "#0b1a2f",
+                  color: "#edf3ff",
+                  fontSize: "13px",
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "18px" }}>
+              <button
+                type="button"
+                onClick={() => setRejectBookingTarget(null)}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={confirmRejectBooking}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#d97706", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {actionLoading ? "Rejecting..." : "Confirm Rejection"}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Centered Admin Delete Meeting Modal */}
+      {deleteMeetingTarget && (
+        <div
+          className="cal-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !actionLoading && setDeleteMeetingTarget(null)}
+        >
+          <div
+            className="cal-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "420px", textAlign: "center" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                  <Trash2 size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>Cancel Society Meeting</h2>
+              </div>
+              <button type="button" onClick={() => !actionLoading && setDeleteMeetingTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+              <p>Are you sure you want to cancel and remove this scheduled society meeting?</p>
+              <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{deleteMeetingTarget.title}</strong>
+                <div style={{ color: "#94a3b8", marginTop: "4px" }}>Date: {deleteMeetingTarget.day} {monthNames[deleteMeetingTarget.month]} {deleteMeetingTarget.time ? `· ${deleteMeetingTarget.time}` : ""}</div>
+              </div>
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+              <button
+                type="button"
+                onClick={() => setDeleteMeetingTarget(null)}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Keep Meeting
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteMeeting}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {actionLoading ? "Removing..." : "Remove Meeting"}
+              </button>
+            </footer>
           </div>
         </div>
       )}

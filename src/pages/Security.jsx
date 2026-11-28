@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Ban, CheckCircle2, Clock3, Eye, LogIn, LogOut, Megaphone, Pencil, Phone, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, UserCheck, UserRoundCheck, Users } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import useSubmit from "../utils/useSubmit";
 import AnnounceForm from "../components/common/AnnounceForm";
 import { fmtDateTime, localInputValue, resizeImage } from "../utils/image";
@@ -9,6 +10,7 @@ import Modal from "../components/common/Modal";
 import { Avatar, Badge, Empty, Field, SearchBox, Select, Stat, Tabs, Toast } from "../components/common/Ops";
 import { ROLES } from "../config/access";
 import { useNotifications } from "../context/notifications";
+import { broadcastEmergencySos, resolveSocietyEmergency } from "../utils/emergencySync";
 import "./ManagementPages.css";
 
 const SHIFTS = ["Morning", "Evening", "Night", "General"];
@@ -25,17 +27,30 @@ export default function Security({ user }) {
   const isGuard = role === ROLES.GUARD;
   const isResident = role === ROLES.RESIDENT;
   const canRunGate = isAdmin || isGuard;
-  const { triggerSos } = useNotifications() || {};
+  const { triggerSos, activeEmergency, openSocietyEmergency, refresh: refreshNotifications } = useNotifications() || {};
 
   const [tab, setTab] = useState(isAdmin ? "staff" : "visitors");
   const [toast, notify] = useToast();
-  const [summary, setSummary] = useState(null);
-  const [staff, setStaff] = useState([]);
-  const [visitors, setVisitors] = useState([]);
-  const [incidents, setIncidents] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [summary, setSummary] = useState(() => getCachedData("sec_summary", null));
+  const [staff, setStaff] = useState(() => getCachedData("sec_staff", []));
+  const [visitors, setVisitors] = useState(() => getCachedData("sec_visitors", []));
+  const [incidents, setIncidents] = useState(() => getCachedData("sec_incidents", []));
+  const openEmergencyIncident =
+    incidents.find((i) => i.type === "Emergency" && i.status !== "Resolved") ||
+    openSocietyEmergency ||
+    activeEmergency;
+  const [loading, setLoading] = useState(
+    () => !getCachedData("sec_staff", []).length && !getCachedData("sec_visitors", []).length
+  );
   const [loadError, setLoadError] = useState("");
   const [modal, setModal] = useState(null); // { kind, item }
+  const [deleteVisitorTarget, setDeleteVisitorTarget] = useState(null);
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState(null);
+  const [deleteIncidentTarget, setDeleteIncidentTarget] = useState(null);
+  const [emergencyConfirmTarget, setEmergencyConfirmTarget] = useState(false);
+  const [resolveEmergencyTarget, setResolveEmergencyTarget] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   // filters
   const [staffQ, setStaffQ] = useState(""); const [shiftF, setShiftF] = useState("All Shifts"); const [dutyF, setDutyF] = useState("All Status");
@@ -44,17 +59,59 @@ export default function Security({ user }) {
 
   const fail = useCallback((err) => notify(err.message === "Failed to fetch" ? "Cannot reach the server. Is the backend running?" : err.message, "error"), [notify]);
 
-  const load = useCallback(() =>
-    Promise.all([
-      apiRequest("/security/summary"),
-      apiRequest("/security/staff"),
-      apiRequest("/visitors"),
-      apiRequest("/security/incidents"),
+  const load = useCallback((isManual = false) => {
+    const reqOpts = isManual ? { noCache: true } : {};
+    return Promise.all([
+      apiRequest("/security/summary", reqOpts),
+      apiRequest("/security/staff", reqOpts),
+      apiRequest("/visitors", reqOpts),
+      apiRequest("/security/incidents", reqOpts),
     ])
-      .then(([s, st, v, i]) => { setSummary(s); setStaff(st); setVisitors(v); setIncidents(i); setLoadError(""); })
-      .catch((err) => setLoadError(err.message === "Failed to fetch" ? "Cannot reach the server. Start the backend and press Refresh." : err.message))
-      .finally(() => setLoading(false)), []);
+      .then(([s, st, v, i]) => {
+        setSummary(s);
+        setStaff(st);
+        setVisitors(v);
+        setIncidents(i);
+        setCachedData("sec_summary", s);
+        setCachedData("sec_staff", st);
+        setCachedData("sec_visitors", v);
+        setCachedData("sec_incidents", i);
+        setLoadError("");
+        if (isManual) {
+          notify("Live security status & desk data refreshed!");
+        }
+      })
+      .catch((err) => {
+        const msg = err.message === "Failed to fetch"
+          ? "Cannot reach the server. Start the backend and press Refresh."
+          : err.message || "Cannot reach server";
+        setLoadError(msg);
+        if (isManual) {
+          notify(msg, "error");
+        }
+      })
+      .finally(() => {
+        setLoading(false);
+        setRefreshing(false);
+      });
+  }, [notify]);
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const syncEvents = () => load();
+    window.addEventListener("emergency:resolved", syncEvents);
+    window.addEventListener("emergency:broadcasted", syncEvents);
+    return () => {
+      window.removeEventListener("emergency:resolved", syncEvents);
+      window.removeEventListener("emergency:broadcasted", syncEvents);
+    };
+  }, [load]);
+
+  const handleRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    load(true);
+  };
 
   const refreshSummary = () => apiRequest("/security/summary").then(setSummary).catch(() => {});
   const upsert = (setter) => (item) => setter((list) => list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list]);
@@ -76,33 +133,78 @@ export default function Security({ user }) {
       notify(`${v.name}: ${status}.`); refreshSummary();
     } catch (err) { fail(err); }
   };
-  const deleteVisitor = async (v) => {
-    if (!window.confirm(`Delete visitor record ${v.id}?`)) return;
-    try { await apiRequest(`/visitors/${v.id}`, { method: "DELETE" }); setVisitors((l) => l.filter((x) => x.id !== v.id)); notify("Visitor record deleted."); refreshSummary(); } catch (err) { fail(err); }
+  const deleteVisitor = (v) => {
+    setDeleteVisitorTarget(v);
+  };
+  const confirmDeleteVisitor = async () => {
+    if (!deleteVisitorTarget) return;
+    const v = deleteVisitorTarget;
+    setActionLoading(true);
+    try { await apiRequest(`/visitors/${v.id}`, { method: "DELETE" }); setVisitors((l) => l.filter((x) => x.id !== v.id)); notify("Visitor record deleted."); refreshSummary(); setDeleteVisitorTarget(null); } catch (err) { fail(err); } finally { setActionLoading(false); }
   };
   const setDuty = async (s, dutyStatus) => {
     try { putStaff(await apiRequest(`/security/staff/${s.id}`, { method: "PATCH", body: JSON.stringify({ dutyStatus }) })); notify(`${s.name} is now ${dutyStatus}.`); refreshSummary(); } catch (err) { fail(err); }
   };
-  const deleteStaff = async (s) => {
-    if (!window.confirm(`Remove ${s.name} from security staff? Their login (if any) is kept.`)) return;
-    try { await apiRequest(`/security/staff/${s.id}`, { method: "DELETE" }); setStaff((l) => l.filter((x) => x.id !== s.id)); notify("Staff member removed."); refreshSummary(); } catch (err) { fail(err); }
+  const deleteStaff = (s) => {
+    setDeleteStaffTarget(s);
   };
-  const deleteIncident = async (i) => {
-    if (!window.confirm(`Delete incident ${i.id}?`)) return;
-    try { await apiRequest(`/security/incidents/${i.id}`, { method: "DELETE" }); setIncidents((l) => l.filter((x) => x.id !== i.id)); notify("Incident deleted."); refreshSummary(); } catch (err) { fail(err); }
+  const confirmDeleteStaff = async () => {
+    if (!deleteStaffTarget) return;
+    const s = deleteStaffTarget;
+    setActionLoading(true);
+    try { await apiRequest(`/security/staff/${s.id}`, { method: "DELETE" }); setStaff((l) => l.filter((x) => x.id !== s.id)); notify("Staff member removed."); refreshSummary(); setDeleteStaffTarget(null); } catch (err) { fail(err); } finally { setActionLoading(false); }
+  };
+  const deleteIncident = (i) => {
+    setDeleteIncidentTarget(i);
+  };
+  const confirmDeleteIncident = async () => {
+    if (!deleteIncidentTarget) return;
+    const i = deleteIncidentTarget;
+    setActionLoading(true);
+    try { await apiRequest(`/security/incidents/${i.id}`, { method: "DELETE" }); setIncidents((l) => l.filter((x) => x.id !== i.id)); notify("Incident deleted."); refreshSummary(); setDeleteIncidentTarget(null); } catch (err) { fail(err); } finally { setActionLoading(false); }
   };
   const emergency = () => {
     if (triggerSos) {
       triggerSos();
     } else {
-      if (!window.confirm("Send an EMERGENCY alert to every user and ring society alarm now?")) return;
-      apiRequest("/security/emergency", { method: "POST", body: JSON.stringify({}) })
-        .then((res) => {
-          putIncident(res);
-          notify("🚨 Emergency alert broadcast to all users!", "error");
-          refreshSummary();
-        })
-        .catch(fail);
+      setEmergencyConfirmTarget(true);
+    }
+  };
+  const confirmEmergency = () => {
+    setActionLoading(true);
+    broadcastEmergencySos({ user })
+      .then((res) => {
+        putIncident(res);
+        notify("🚨 Emergency alert broadcast to all users!", "error");
+        refreshSummary();
+        refreshNotifications?.();
+        setEmergencyConfirmTarget(false);
+      })
+      .catch(fail)
+      .finally(() => setActionLoading(false));
+  };
+  const confirmResolveEmergency = async () => {
+    if (!resolveEmergencyTarget) return;
+    const i = resolveEmergencyTarget;
+    setActionLoading(true);
+    try {
+      const updated = await resolveSocietyEmergency({ incident: i, user });
+      if (updated?.id) putIncident(updated);
+      setIncidents((list) =>
+        list.map((x) =>
+          x.type === "Emergency" && x.status !== "Resolved"
+            ? { ...x, status: "Resolved", actionTaken: updated?.actionTaken || x.actionTaken }
+            : x
+        )
+      );
+      notify("Emergency resolved. All-clear broadcast sent.");
+      refreshSummary();
+      refreshNotifications?.();
+      setResolveEmergencyTarget(null);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -117,11 +219,11 @@ export default function Security({ user }) {
     <header className="management-title"><div><span>SAFETY CENTRE</span><h1>Security</h1><p>{isResident ? "See who is guarding your community, approve your visitors and report concerns." : isGuard ? "Run the gate: log visitors, check them in and out, and report incidents." : "Manage security staff and monitor all visitor and incident activity."}</p></div>
       <div className="ops-head-actions">
         {canRunGate && <button className="management-secondary" onClick={() => setModal({ kind: "announce" })}><Megaphone size={16} /> Security announcement</button>}
-        {isAdmin && (
+        {(isAdmin || isGuard) && (
           <button
             className="security-emergency"
             onClick={emergency}
-            title="Broadcast Emergency SOS Alert to all users (Admin Authority)"
+            title={isAdmin ? "Broadcast Emergency SOS Alert to all users (Admin Authority)" : "Broadcast Emergency SOS Alert to all users (Security Authority)"}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -145,7 +247,100 @@ export default function Security({ user }) {
       </div>
     </header>
 
-    <section className="security-hero"><div className="security-shield"><ShieldCheck size={43} /></div><div><span className="live-dot">LIVE STATUS</span><h2>{summary ? summary.onDuty ? `${summary.onDuty} of ${summary.totalStaff} guards on duty right now` : "No guard is marked on duty" : "Loading security status…"}</h2><p>{summary ? `${summary.visitorsInside} visitor${summary.visitorsInside === 1 ? "" : "s"} inside · ${summary.pendingVisitors} awaiting approval · ${summary.openIncidents} open incident${summary.openIncidents === 1 ? "" : "s"}` : "Fetching the latest data from the security desk."}</p></div><button className="armed" onClick={() => { load(); notify("Security data refreshed."); }}><RefreshCw size={16} /> Refresh</button></section>
+    {openEmergencyIncident && (
+      <div
+        className="security-active-emergency-banner"
+        style={{
+          background: "linear-gradient(135deg, rgba(220, 38, 38, 0.22), rgba(153, 27, 27, 0.35))",
+          border: "2px solid #ef4444",
+          borderRadius: "14px",
+          padding: "14px 18px",
+          marginBottom: "18px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "12px",
+          boxShadow: "0 0 25px rgba(239, 68, 68, 0.35)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          <div
+            style={{
+              width: "42px",
+              height: "42px",
+              borderRadius: "50%",
+              background: "#ef4444",
+              display: "grid",
+              placeItems: "center",
+              color: "#fff",
+              flexShrink: 0,
+              boxShadow: "0 0 15px rgba(239, 68, 68, 0.8)",
+            }}
+          >
+            <AlertTriangle size={22} />
+          </div>
+          <div>
+            <strong style={{ color: "#fee2e2", fontSize: "14px", display: "block" }}>
+              🚨 ACTIVE EMERGENCY: {openEmergencyIncident.title || "Society SOS Alert"}
+            </strong>
+            <span style={{ color: "#fca5a5", fontSize: "12px" }}>
+              Location: <b>{openEmergencyIncident.location || "Premises"}</b> · {openEmergencyIncident.message || openEmergencyIncident.description || "Active emergency incident in progress."}
+            </span>
+          </div>
+        </div>
+        {(isAdmin || isGuard) && (
+          <button
+            onClick={() => setResolveEmergencyTarget(openEmergencyIncident)}
+            style={{
+              background: "linear-gradient(135deg, #10b981, #059669)",
+              color: "#fff",
+              border: "none",
+              padding: "10px 18px",
+              borderRadius: "8px",
+              fontWeight: 700,
+              fontSize: "13px",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              boxShadow: "0 0 12px rgba(16, 185, 129, 0.4)",
+              display: "flex",
+              alignItems: "center",
+              gap: "6px",
+            }}
+          >
+            <CheckCircle2 size={16} /> Resolve Emergency
+          </button>
+        )}
+      </div>
+    )}
+
+    <section className="security-hero">
+      <div className="security-shield"><ShieldCheck size={43} /></div>
+      <div>
+        <span className="live-dot">LIVE STATUS</span>
+        <h2>{summary ? summary.onDuty ? `${summary.onDuty} of ${summary.totalStaff} guards on duty right now` : "No guard is marked on duty" : "Loading security status…"}</h2>
+        <p>{summary ? `${summary.visitorsInside} visitor${summary.visitorsInside === 1 ? "" : "s"} inside · ${summary.pendingVisitors} awaiting approval · ${summary.openIncidents} open incident${summary.openIncidents === 1 ? "" : "s"}` : "Fetching the latest data from the security desk."}</p>
+      </div>
+      <button
+        className="armed"
+        onClick={handleRefresh}
+        disabled={refreshing}
+        title="Refresh live security status & desk logs"
+        style={{
+          cursor: refreshing ? "wait" : "pointer",
+          opacity: refreshing ? 0.75 : 1,
+          transition: "all 0.2s ease",
+        }}
+      >
+        <RefreshCw
+          size={16}
+          style={{
+            transition: "transform 0.4s ease",
+            animation: refreshing ? "securitySpin 0.75s linear infinite" : "none",
+          }}
+        />
+        {refreshing ? "Refreshing…" : "Refresh"}
+      </button>
+    </section>
 
     <section className="security-stats">
       <Stat icon={<UserCheck />} value={summary ? `${summary.onDuty} / ${summary.totalStaff}` : "–"} label="Guards on duty" color="green" />
@@ -228,20 +423,7 @@ export default function Security({ user }) {
                     fontWeight: 700,
                     boxShadow: "0 0 10px rgba(16, 185, 129, 0.4)",
                   }}
-                  onClick={async () => {
-                    if (!window.confirm(`Mark emergency ${i.id} as resolved and send all-clear across society?`)) return;
-                    try {
-                      const updated = await apiRequest(`/security/emergency/${i.id}/resolve`, {
-                        method: "PATCH",
-                        body: JSON.stringify({}),
-                      });
-                      putIncident(updated);
-                      notify("Emergency resolved. All-clear broadcast sent.");
-                      refreshSummary();
-                    } catch (e) {
-                      fail(e);
-                    }
-                  }}
+                  onClick={() => setResolveEmergencyTarget(i)}
                 >
                   <CheckCircle2 size={14} /> Resolve Emergency
                 </button>
@@ -258,6 +440,422 @@ export default function Security({ user }) {
       <section className="security-card safety-tips"><div><h2>Keep your home secure</h2><p>Small habits make a meaningful difference.</p></div><ul><li><CheckCircle2 /> Pre-approve expected visitors before they arrive.</li><li><CheckCircle2 /> Never share gate access codes outside your household.</li><li><CheckCircle2 /> Report unattended packages to the security desk.</li></ul></section>
       <aside className="security-card contact-card"><Phone size={24} /><h2>Security desk</h2><p>{desk ? `${desk.name} · ${desk.post} (${desk.dutyStatus})` : "Available 24 hours for immediate help."}</p><strong>{desk?.phone || "—"}</strong>{desk && <a className="management-primary" href={`tel:${desk.phone.replace(/\s/g, "")}`}>Call security</a>}</aside>
     </div>
+
+    {/* Centered In-App Confirmation Modals */}
+    {deleteVisitorTarget && (
+      <div
+        className="management-modal-backdrop"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 99999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "rgba(3, 8, 20, 0.8)",
+          backdropFilter: "blur(6px)",
+          padding: "16px",
+        }}
+        onClick={() => !actionLoading && setDeleteVisitorTarget(null)}
+      >
+        <div
+          className="management-modal"
+          style={{
+            maxWidth: "420px",
+            width: "100%",
+            background: "linear-gradient(145deg, #162238, #0d1726)",
+            border: "1px solid #dc2626",
+            borderRadius: "14px",
+            padding: "22px",
+            color: "#fff",
+            boxShadow: "0 25px 60px rgba(0,0,0,0.7), 0 0 30px rgba(220, 38, 38, 0.2)",
+            textAlign: "center",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              width: "50px",
+              height: "50px",
+              borderRadius: "50%",
+              background: "rgba(220, 38, 38, 0.15)",
+              border: "1px solid rgba(220, 38, 38, 0.4)",
+              color: "#ef4444",
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 14px",
+            }}
+          >
+            <Trash2 size={24} />
+          </div>
+          <h3 style={{ fontSize: "17px", fontWeight: 700, margin: "0 0 8px", color: "#f8fafc" }}>
+            Delete Visitor Record?
+          </h3>
+          <p style={{ fontSize: "12px", color: "#94a3b8", margin: "0 0 16px", lineHeight: 1.5 }}>
+            Are you sure you want to delete the visitor entry for <strong>{deleteVisitorTarget.name}</strong> ({deleteVisitorTarget.unit || deleteVisitorTarget.flat || "Flat"} · {deleteVisitorTarget.phone || ""})? This action cannot be undone.
+          </p>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={() => setDeleteVisitorTarget(null)}
+              style={{ flex: 1, padding: "10px", borderRadius: "8px", background: "#1e293b", color: "#94a3b8", border: "1px solid #334155" }}
+            >
+              Cancel
+            </button>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={confirmDeleteVisitor}
+              style={{
+                flex: 1.2,
+                padding: "10px",
+                borderRadius: "8px",
+                background: "linear-gradient(135deg, #ef4444, #dc2626)",
+                color: "#fff",
+                fontWeight: 700,
+                border: "none",
+                boxShadow: "0 4px 12px rgba(239, 68, 68, 0.35)",
+              }}
+            >
+              {actionLoading ? "Deleting..." : "Delete Visitor"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {deleteStaffTarget && (
+      <div
+        className="management-modal-backdrop"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 99999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "rgba(3, 8, 20, 0.8)",
+          backdropFilter: "blur(6px)",
+          padding: "16px",
+        }}
+        onClick={() => !actionLoading && setDeleteStaffTarget(null)}
+      >
+        <div
+          className="management-modal"
+          style={{
+            maxWidth: "420px",
+            width: "100%",
+            background: "linear-gradient(145deg, #162238, #0d1726)",
+            border: "1px solid #dc2626",
+            borderRadius: "14px",
+            padding: "22px",
+            color: "#fff",
+            boxShadow: "0 25px 60px rgba(0,0,0,0.7), 0 0 30px rgba(220, 38, 38, 0.2)",
+            textAlign: "center",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              width: "50px",
+              height: "50px",
+              borderRadius: "50%",
+              background: "rgba(220, 38, 38, 0.15)",
+              border: "1px solid rgba(220, 38, 38, 0.4)",
+              color: "#ef4444",
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 14px",
+            }}
+          >
+            <Trash2 size={24} />
+          </div>
+          <h3 style={{ fontSize: "17px", fontWeight: 700, margin: "0 0 8px", color: "#f8fafc" }}>
+            Remove Security Staff?
+          </h3>
+          <p style={{ fontSize: "12px", color: "#94a3b8", margin: "0 0 16px", lineHeight: 1.5 }}>
+            Are you sure you want to remove <strong>{deleteStaffTarget.name}</strong> ({deleteStaffTarget.post || "Guard"} · Shift: {deleteStaffTarget.shift || "Morning"}) from security roster?
+          </p>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={() => setDeleteStaffTarget(null)}
+              style={{ flex: 1, padding: "10px", borderRadius: "8px", background: "#1e293b", color: "#94a3b8", border: "1px solid #334155" }}
+            >
+              Cancel
+            </button>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={confirmDeleteStaff}
+              style={{
+                flex: 1.2,
+                padding: "10px",
+                borderRadius: "8px",
+                background: "linear-gradient(135deg, #ef4444, #dc2626)",
+                color: "#fff",
+                fontWeight: 700,
+                border: "none",
+                boxShadow: "0 4px 12px rgba(239, 68, 68, 0.35)",
+              }}
+            >
+              {actionLoading ? "Removing..." : "Remove Staff"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {deleteIncidentTarget && (
+      <div
+        className="management-modal-backdrop"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 99999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "rgba(3, 8, 20, 0.8)",
+          backdropFilter: "blur(6px)",
+          padding: "16px",
+        }}
+        onClick={() => !actionLoading && setDeleteIncidentTarget(null)}
+      >
+        <div
+          className="management-modal"
+          style={{
+            maxWidth: "420px",
+            width: "100%",
+            background: "linear-gradient(145deg, #162238, #0d1726)",
+            border: "1px solid #dc2626",
+            borderRadius: "14px",
+            padding: "22px",
+            color: "#fff",
+            boxShadow: "0 25px 60px rgba(0,0,0,0.7), 0 0 30px rgba(220, 38, 38, 0.2)",
+            textAlign: "center",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              width: "50px",
+              height: "50px",
+              borderRadius: "50%",
+              background: "rgba(220, 38, 38, 0.15)",
+              border: "1px solid rgba(220, 38, 38, 0.4)",
+              color: "#ef4444",
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 14px",
+            }}
+          >
+            <Trash2 size={24} />
+          </div>
+          <h3 style={{ fontSize: "17px", fontWeight: 700, margin: "0 0 8px", color: "#f8fafc" }}>
+            Delete Incident Report?
+          </h3>
+          <p style={{ fontSize: "12px", color: "#94a3b8", margin: "0 0 16px", lineHeight: 1.5 }}>
+            Are you sure you want to delete incident report <strong>{deleteIncidentTarget.id}</strong> ({deleteIncidentTarget.title || deleteIncidentTarget.type})? This action cannot be undone.
+          </p>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={() => setDeleteIncidentTarget(null)}
+              style={{ flex: 1, padding: "10px", borderRadius: "8px", background: "#1e293b", color: "#94a3b8", border: "1px solid #334155" }}
+            >
+              Cancel
+            </button>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={confirmDeleteIncident}
+              style={{
+                flex: 1.2,
+                padding: "10px",
+                borderRadius: "8px",
+                background: "linear-gradient(135deg, #ef4444, #dc2626)",
+                color: "#fff",
+                fontWeight: 700,
+                border: "none",
+                boxShadow: "0 4px 12px rgba(239, 68, 68, 0.35)",
+              }}
+            >
+              {actionLoading ? "Deleting..." : "Delete Incident"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {emergencyConfirmTarget && (
+      <div
+        className="management-modal-backdrop"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 99999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "rgba(10, 0, 2, 0.85)",
+          backdropFilter: "blur(6px)",
+          padding: "16px",
+        }}
+        onClick={() => !actionLoading && setEmergencyConfirmTarget(false)}
+      >
+        <div
+          className="management-modal"
+          style={{
+            maxWidth: "420px",
+            width: "100%",
+            background: "linear-gradient(145deg, #22080d, #130306)",
+            border: "2px solid #ef4444",
+            borderRadius: "14px",
+            padding: "22px",
+            color: "#fff",
+            boxShadow: "0 25px 60px rgba(0,0,0,0.8), 0 0 35px rgba(239, 68, 68, 0.4)",
+            textAlign: "center",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              width: "52px",
+              height: "52px",
+              borderRadius: "50%",
+              background: "rgba(239, 68, 68, 0.2)",
+              border: "2px solid #ef4444",
+              color: "#ef4444",
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 14px",
+            }}
+          >
+            <AlertTriangle size={26} />
+          </div>
+          <h3 style={{ fontSize: "18px", fontWeight: 700, margin: "0 0 8px", color: "#fecaca" }}>
+            🚨 Broadcast Emergency Alert?
+          </h3>
+          <p style={{ fontSize: "12px", color: "#e2e8f0", margin: "0 0 16px", lineHeight: 1.5 }}>
+            This will trigger a loud emergency siren on <strong>EVERY device across the society</strong> and alert all roles immediately.
+          </p>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={() => setEmergencyConfirmTarget(false)}
+              style={{ flex: 1, padding: "10px", borderRadius: "8px", background: "#1e293b", color: "#94a3b8", border: "1px solid #334155" }}
+            >
+              Cancel
+            </button>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={confirmEmergency}
+              style={{
+                flex: 1.5,
+                padding: "10px",
+                borderRadius: "8px",
+                background: "linear-gradient(135deg, #ef4444, #dc2626)",
+                color: "#fff",
+                fontWeight: 700,
+                border: "none",
+                boxShadow: "0 4px 14px rgba(239, 68, 68, 0.5)",
+              }}
+            >
+              {actionLoading ? "Broadcasting..." : "YES, BROADCAST NOW"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {resolveEmergencyTarget && (
+      <div
+        className="management-modal-backdrop"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 99999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "rgba(3, 8, 20, 0.8)",
+          backdropFilter: "blur(6px)",
+          padding: "16px",
+        }}
+        onClick={() => !actionLoading && setResolveEmergencyTarget(null)}
+      >
+        <div
+          className="management-modal"
+          style={{
+            maxWidth: "420px",
+            width: "100%",
+            background: "linear-gradient(145deg, #0d231e, #091714)",
+            border: "1px solid #10b981",
+            borderRadius: "14px",
+            padding: "22px",
+            color: "#fff",
+            boxShadow: "0 25px 60px rgba(0,0,0,0.7), 0 0 30px rgba(16, 185, 129, 0.25)",
+            textAlign: "center",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              width: "50px",
+              height: "50px",
+              borderRadius: "50%",
+              background: "rgba(16, 185, 129, 0.15)",
+              border: "1px solid rgba(16, 185, 129, 0.4)",
+              color: "#10b981",
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 14px",
+            }}
+          >
+            <CheckCircle2 size={24} />
+          </div>
+          <h3 style={{ fontSize: "17px", fontWeight: 700, margin: "0 0 8px", color: "#a7f3d0" }}>
+            Resolve Emergency Alert?
+          </h3>
+          <p style={{ fontSize: "12px", color: "#94a3b8", margin: "0 0 16px", lineHeight: 1.5 }}>
+            Mark emergency <strong>{resolveEmergencyTarget.id}</strong> as resolved and broadcast an all-clear notification to all residents?
+          </p>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={() => setResolveEmergencyTarget(null)}
+              style={{ flex: 1, padding: "10px", borderRadius: "8px", background: "#1e293b", color: "#94a3b8", border: "1px solid #334155" }}
+            >
+              Cancel
+            </button>
+            <button
+              className="ops-btn"
+              disabled={actionLoading}
+              onClick={confirmResolveEmergency}
+              style={{
+                flex: 1.3,
+                padding: "10px",
+                borderRadius: "8px",
+                background: "linear-gradient(135deg, #10b981, #059669)",
+                color: "#fff",
+                fontWeight: 700,
+                border: "none",
+                boxShadow: "0 4px 12px rgba(16, 185, 129, 0.35)",
+              }}
+            >
+              {actionLoading ? "Resolving..." : "Mark as Resolved"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
 
     {modal?.kind === "staff" && <StaffForm item={modal.item} onClose={() => setModal(null)} onSaved={(s) => { putStaff(s); setModal(null); notify(modal.item ? "Staff details updated." : `${s.name} added to security staff.`); refreshSummary(); }} onError={fail} />}
     {modal?.kind === "visitor" && <VisitorForm item={modal.item} isResident={isResident} onClose={() => setModal(null)} onSaved={(v) => { putVisitor(v); setModal(null); notify(modal.item ? "Visitor entry updated." : isResident ? `${v.name} is pre-approved. The gate has been notified.` : `${v.name} logged (${v.status}).`); refreshSummary(); }} onError={fail} />}

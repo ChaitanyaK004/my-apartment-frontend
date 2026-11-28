@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
-import { BadgeCheck, Building2, ChevronDown, Download, Eye, FileText, HeartHandshake, Mail, MapPin, Pencil, Phone, Plus, Search, Trash2, Users, UserRound, WalletCards } from "lucide-react";
+import { getCachedData, setCachedData } from "../services/cache";
+import { BadgeCheck, Building2, ChevronDown, Download, Eye, FileText, HeartHandshake, Mail, MapPin, Pencil, Phone, Plus, Search, Trash2, Users, UserRound, WalletCards, X } from "lucide-react";
 import Modal from "../components/common/Modal";
 import { Field, Toast } from "../components/common/Ops";
 import useToast from "../utils/useToast";
@@ -85,10 +86,33 @@ export default function Residents() {
   const [wing, setWing] = useState("All Wings");
   const [type, setType] = useState("All Types");
   const [status, setStatus] = useState("All Status");
-  const [residents, setResidents] = useState(seedResidents);
-  const [selected, setSelected] = useState(seedResidents[0]);
+  const [residents, setResidents] = useState(() => getCachedData("residents", seedResidents));
+  const [selected, setSelected] = useState(() => {
+    const list = getCachedData("residents", seedResidents);
+    return list[0] || null;
+  });
+  const [profileClosed, setProfileClosedState] = useState(() => {
+    try {
+      return sessionStorage.getItem("residentsProfileClosed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const setProfileClosed = (closed) => {
+    setProfileClosedState(closed);
+    try {
+      if (closed) sessionStorage.setItem("residentsProfileClosed", "true");
+      else sessionStorage.removeItem("residentsProfileClosed");
+    } catch {}
+  };
+  const openResidentProfile = (resident) => {
+    setSelected(resident);
+    setProfileClosed(false);
+  };
   const [showAdd, setShowAdd] = useState(false);
   const [editingResident, setEditingResident] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [toast, notify] = useToast();
 
   useEffect(() => {
@@ -96,6 +120,7 @@ export default function Residents() {
       .then((items) => {
         if (items?.length) {
           setResidents(items);
+          setCachedData("residents", items);
           setSelected((prev) => items.find((x) => x.id === prev?.id) || items[0]);
         }
       })
@@ -163,15 +188,24 @@ export default function Residents() {
     notify("Resident details updated.");
   };
 
-  const deleteResident = async (r) => {
-    if (!window.confirm(`Are you sure you want to remove ${r.name} (${r.flat})?`)) return;
+  const deleteResident = (r) => {
+    setDeleteTarget(r);
+  };
+
+  const confirmDeleteResident = async () => {
+    if (!deleteTarget) return;
+    const r = deleteTarget;
+    setDeleting(true);
     try {
       await apiRequest(`/residents/${r.id}`, { method: "DELETE" });
       setResidents((list) => list.filter((x) => x.id !== r.id));
       if (selected?.id === r.id) setSelected(residents.find((x) => x.id !== r.id) || null);
       notify(`${r.name} removed successfully.`);
+      setDeleteTarget(null);
     } catch (err) {
       notify(err.message, "error");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -247,7 +281,10 @@ export default function Residents() {
         ))}
       </div>
 
-      <div className="directory-profile-grid">
+      <div
+        className="directory-profile-grid"
+        style={profileClosed || !activeSelected ? { gridTemplateColumns: "1fr" } : undefined}
+      >
         <section className="resident-directory">
           <div className="directory-head">
             <h2>Resident Directory</h2>
@@ -280,7 +317,7 @@ export default function Residents() {
                   <tr
                     className={activeSelected?.id === r.id ? "selected" : ""}
                     key={r.id || r.name}
-                    onClick={() => setSelected(r)}
+                    onClick={() => openResidentProfile(r)}
                   >
                     <td>
                       <span className={`initials ${r.color || "orange"}`}>{r.initials || "R"}</span>
@@ -303,7 +340,7 @@ export default function Residents() {
                           title="View Profile"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelected(r);
+                            openResidentProfile(r);
                           }}
                         >
                           <Eye size={15} />
@@ -340,13 +377,28 @@ export default function Residents() {
           </footer>
         </section>
 
-        {activeSelected && (
+        {!profileClosed && activeSelected && (
           <aside className="resident-profile-card">
             <div className="profile-top">
               <h2>Resident Profile</h2>
-              <button onClick={() => setEditingResident(activeSelected)}>
-                <Pencil size={16} />
-              </button>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <button
+                  className="profile-top-edit"
+                  title="Edit Details"
+                  onClick={() => setEditingResident(activeSelected)}
+                >
+                  <Pencil size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="profile-top-edit"
+                  title="Close Profile"
+                  aria-label="Close Resident Profile"
+                  onClick={() => setProfileClosed(true)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
             <div className="profile-main">
               <div className="profile-photo">{activeSelected.initials || "R"}</div>
@@ -372,7 +424,9 @@ export default function Residents() {
 
       <div className="resident-widgets">
         <MiniCard title="Household Information">
-          <ListRow icon={<UserRound />} color="violet" title={activeSelected.name} sub={`Primary Resident · ${activeSelected.flat}`} tag="Active" />
+          {activeSelected && (
+            <ListRow icon={<UserRound />} color="violet" title={activeSelected.name} sub={`Primary Resident · ${activeSelected.flat}`} tag="Active" />
+          )}
         </MiniCard>
         <MiniCard title="Society Contact Information">
           <ListRow icon={<Phone />} color="blue" title="Emergency Contact" sub="+91 99887 76655 · Security Desk" />
@@ -399,6 +453,61 @@ export default function Residents() {
           onSave={handleEditResident}
           onError={(err) => notify(err.message, "error")}
         />
+      )}
+
+      {/* In-App Centered Delete Resident Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="ops-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !deleting && setDeleteTarget(null)}
+        >
+          <div
+            className="ops-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "420px", textAlign: "center" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                  <Trash2 size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>Remove Resident</h2>
+              </div>
+              <button type="button" onClick={() => !deleting && setDeleteTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+              <p>Are you sure you want to remove this resident from the society directory?</p>
+              <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{deleteTarget.name}</strong>
+                <div style={{ color: "#94a3b8", marginTop: "4px" }}>Flat: {deleteTarget.flat} · {deleteTarget.wing || ""}</div>
+                <div style={{ color: "#38bdf8", marginTop: "2px" }}>{deleteTarget.type || "Resident"} · {deleteTarget.mobile || ""}</div>
+              </div>
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteResident}
+                disabled={deleting}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {deleting ? "Removing..." : "Remove Resident"}
+              </button>
+            </footer>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import { ROLES } from "../config/access";
 import {
   BarChart2,
@@ -93,12 +94,37 @@ const noticeSeed = [
 
 const categoryClass = (name) => (name ? name.toLowerCase() : "community");
 
-function Notices({ user }) {
-  const isAdmin = user?.role === ROLES.ADMIN;
-  const currentVoterId = user?.email || user?.username || user?.name || "resident";
+function Notices({ user: propUser }) {
+  const storedUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem("user") || "{}");
+    } catch {
+      return {};
+    }
+  })();
+  const user = propUser || storedUser;
+  const userRole = String(user?.role || "").toLowerCase();
+  const isAdmin = userRole === "admin" || userRole === "secretary" || user?.role === ROLES.ADMIN;
+  const isStaff = userRole.includes("staff") || userRole.includes("guard") || user?.role === "Maintenance Staff" || user?.role === "Security Guard";
+  const currentVoterId = useMemo(() => {
+    let clientVoterTag = "";
+    try {
+      clientVoterTag = localStorage.getItem("society_voter_client_id");
+      if (!clientVoterTag) {
+        clientVoterTag = "voter_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        localStorage.setItem("society_voter_client_id", clientVoterTag);
+      }
+    } catch {
+      clientVoterTag = "voter_device";
+    }
+    return user?.username ? `${user.username}${user.flat ? `_${user.flat}` : ""}` : (user?.email || user?.name || clientVoterTag);
+  }, [user]);
 
-  const [notices, setNotices] = useState(noticeSeed);
-  const [selected, setSelected] = useState(noticeSeed[0]);
+  const [notices, setNotices] = useState(() => getCachedData("notices", noticeSeed));
+  const [selected, setSelected] = useState(() => {
+    const list = getCachedData("notices", noticeSeed);
+    return list[0] || null;
+  });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All Categories");
   const [showForm, setShowForm] = useState(false);
@@ -106,10 +132,39 @@ function Notices({ user }) {
   const [toastNotice, setToastNotice] = useState("");
   const [formType, setFormType] = useState(isAdmin ? "Notice" : "Suggestion");
   const [pollOptions, setPollOptions] = useState(["", ""]);
+  const [confirmDeleteNotice, setConfirmDeleteNotice] = useState(null);
 
   const notify = (message) => {
     setToastNotice(message);
     window.setTimeout(() => setToastNotice(""), 2800);
+  };
+
+  const handleDeleteNotice = (noticeToDelete) => {
+    if (!noticeToDelete) return;
+    setConfirmDeleteNotice(noticeToDelete);
+  };
+
+  const executeDeleteNotice = async () => {
+    if (!confirmDeleteNotice) return;
+    const noticeToDelete = confirmDeleteNotice;
+    setConfirmDeleteNotice(null);
+    const isPoll = noticeToDelete.type === "Poll";
+
+    try {
+      await apiRequest(`/notices/${noticeToDelete.id}`, { method: "DELETE" });
+    } catch (err) {
+      console.warn("Backend notice deletion fallback:", err);
+    }
+
+    setNotices((prev) => {
+      const remaining = prev.filter((n) => n.id !== noticeToDelete.id);
+      setCachedData("notices", remaining);
+      if (selected?.id === noticeToDelete.id) {
+        setSelected(remaining.length > 0 ? remaining[0] : null);
+      }
+      return remaining;
+    });
+    notify(`${isPoll ? "Poll" : "Notice"} deleted successfully.`);
   };
 
   useEffect(() => {
@@ -117,7 +172,14 @@ function Notices({ user }) {
       .then((items) => {
         if (items && items.length) {
           setNotices(items);
-          setSelected(items[0]);
+          setCachedData("notices", items);
+          setSelected((prev) => {
+            if (prev) {
+              const matched = items.find((it) => it.id === prev.id);
+              if (matched) return matched;
+            }
+            return items[0];
+          });
         }
       })
       .catch(() => notify("Using offline notice data while the backend is unavailable."));
@@ -190,6 +252,10 @@ function Notices({ user }) {
   };
 
   const vote = async (index) => {
+    if (isStaff) {
+      notify("Voting in society polls is restricted to residents only.");
+      return;
+    }
     try {
       const updated = await apiRequest(`/notices/${selected.id}/vote`, {
         method: "POST",
@@ -199,12 +265,21 @@ function Notices({ user }) {
       setSelected(updated);
       notify("Your vote has been recorded!");
     } catch (err) {
-      // Offline simulation if backend is down
+      // Offline simulation fallback
       setSelected((prev) => {
         if (!prev || prev.type !== "Poll") return prev;
         const voters = prev.voters || [];
-        const filteredVoters = voters.filter((v) => v.voter !== currentVoterId);
-        const nextVoters = [...filteredVoters, { voter: currentVoterId, optionIndex: index }];
+        const alreadyVotedOption = voters.some(
+          (v) => v.voter === currentVoterId && v.optionIndex === index
+        );
+        let nextVoters;
+        if (alreadyVotedOption) {
+          nextVoters = voters.filter(
+            (v) => !(v.voter === currentVoterId && v.optionIndex === index)
+          );
+        } else {
+          nextVoters = [...voters, { voter: currentVoterId, optionIndex: index }];
+        }
         const total = nextVoters.length;
         const nextOptions = (prev.pollOptions || []).map((opt, i) => {
           const count = nextVoters.filter((v) => v.optionIndex === i).length;
@@ -227,13 +302,22 @@ function Notices({ user }) {
     }
   };
 
-  // Find user vote on currently selected poll
-  const myVote = useMemo(() => {
-    if (!selected || selected.type !== "Poll" || !selected.voters) return null;
-    return selected.voters.find(
-      (v) => v.voter === currentVoterId || v.voter === user?.username || v.voter === user?.email || v.voter === user?.name
-    );
+  // Find user votes on currently selected poll (supports multiple choices/votes)
+  const myVotedOptionIndices = useMemo(() => {
+    if (!selected || selected.type !== "Poll" || !selected.voters) return [];
+    return selected.voters
+      .filter(
+        (v) =>
+          v.voter === currentVoterId ||
+          v.voter === user?.username ||
+          v.voter === user?.email ||
+          v.voter === user?.name ||
+          (user?.flat && v.voter && v.voter.includes(user.flat))
+      )
+      .map((v) => v.optionIndex);
   }, [selected, currentVoterId, user]);
+
+  const hasVotedAny = myVotedOptionIndices.length > 0;
 
   const selectedTotalVotes = useMemo(() => {
     if (!selected || selected.type !== "Poll") return 0;
@@ -277,7 +361,7 @@ function Notices({ user }) {
                 <Plus size={17} /> Create Notice
               </button>
             </>
-          ) : (
+          ) : !isStaff ? (
             <button
               className="notice-primary"
               onClick={() => {
@@ -287,7 +371,7 @@ function Notices({ user }) {
             >
               <Plus size={17} /> Add Suggestion
             </button>
-          )}
+          ) : null}
         </div>
       </header>
 
@@ -322,7 +406,7 @@ function Notices({ user }) {
         </section>
       )}
 
-      <div className="notice-layout">
+      <div className="notice-layout" style={!selected ? { gridTemplateColumns: "1fr" } : undefined}>
         <section className="notice-list-card">
           <div className="notice-toolbar">
             <label>
@@ -347,9 +431,14 @@ function Notices({ user }) {
             {shown.map((item) => {
               const isPoll = item.type === "Poll";
               const userVoted = isPoll && item.voters?.some(
-                (v) => v.voter === currentVoterId || v.voter === user?.username || v.voter === user?.email || v.voter === user?.name
+                (v) =>
+                  v.voter === currentVoterId ||
+                  v.voter === user?.username ||
+                  v.voter === user?.email ||
+                  v.voter === user?.name ||
+                  (user?.flat && v.voter && v.voter.includes(user.flat))
               );
-              const pollVotesCount = item.totalVotes || (item.pollOptions || []).reduce((s, x) => s + (x.votes || 0), 0);
+              const pollVotesCount = item.totalVotes ?? (item.pollOptions || []).reduce((s, x) => s + (x.votes || 0), 0);
 
               return (
                 <button
@@ -383,9 +472,58 @@ function Notices({ user }) {
               <span className={`notice-category ${selected.type === "Poll" ? "poll" : categoryClass(selected.category)}`}>
                 {selected.type === "Poll" ? "COMMUNITY POLL" : selected.category.toUpperCase()}
               </span>
-              <button onClick={() => notify("Notice details refreshed.")}>
-                <X size={18} />
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {(isAdmin || (selected.type === "Suggestion" && (selected.createdBy === user?.name || selected.createdBy === user?.username))) && (
+                  <button
+                    type="button"
+                    title={`Delete ${selected.type === "Poll" ? "Poll" : "Notice"}`}
+                    onClick={() => handleDeleteNotice(selected)}
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "#ef4444",
+                      cursor: "pointer",
+                      padding: "4px",
+                      borderRadius: "6px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      transition: "transform 0.15s ease",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.15)")}
+                    onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
+                  >
+                    <Trash2 size={17} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="Close Notice Details"
+                  onClick={() => setSelected(null)}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "#94a3b8",
+                    cursor: "pointer",
+                    padding: "4px",
+                    borderRadius: "6px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    transition: "all 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.color = "#f87171";
+                    e.currentTarget.style.transform = "scale(1.15)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.color = "#94a3b8";
+                    e.currentTarget.style.transform = "scale(1)";
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
             </div>
 
             <h2>{selected.title}</h2>
@@ -417,11 +555,15 @@ function Notices({ user }) {
                     <TrendingUp size={13} /> {selectedTotalVotes} {selectedTotalVotes === 1 ? "Total Vote" : "Total Votes"}
                   </span>
                 </div>
-                <p className="poll-prompt">Cast your vote by selecting an option below:</p>
+                <p className="poll-prompt">
+                  {isStaff
+                    ? "🔒 Live Poll Results (Voting is restricted to society residents):"
+                    : "Cast your vote by selecting an option below:"}
+                </p>
 
                 <div className="poll-options-grid">
                   {(selected.pollOptions || []).map((opt, i) => {
-                    const hasVotedThis = myVote && myVote.optionIndex === i;
+                    const hasVotedThis = myVotedOptionIndices.includes(i);
                     const pct = opt.percentage !== undefined
                       ? opt.percentage
                       : selectedTotalVotes > 0
@@ -433,7 +575,8 @@ function Notices({ user }) {
                         type="button"
                         key={i}
                         className={`poll-option-btn ${hasVotedThis ? "voted-active" : ""}`}
-                        onClick={() => vote(i)}
+                        onClick={isStaff ? undefined : () => vote(i)}
+                        style={isStaff ? { cursor: "default" } : {}}
                       >
                         <div className="poll-progress-fill" style={{ width: `${pct}%` }} />
                         <div className="poll-option-content">
@@ -454,13 +597,30 @@ function Notices({ user }) {
                   })}
                 </div>
 
-                {myVote ? (
+                {isStaff ? (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: "#94a3b8",
+                      marginTop: 12,
+                      padding: "10px 14px",
+                      borderRadius: "8px",
+                      background: "rgba(255, 255, 255, 0.05)",
+                      border: "1px solid rgba(255, 255, 255, 0.1)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    🔒 <span>Voting in community polls is open to society residents only. Staff members can view live tally results.</span>
+                  </div>
+                ) : hasVotedAny ? (
                   <div className="poll-feedback-footer">
-                    <CheckCircle2 size={15} /> Your vote is counted! Tap any other option to switch your vote anytime.
+                    <CheckCircle2 size={15} /> Your vote is counted! Tap any choice to vote, or tap again to change your selection.
                   </div>
                 ) : (
                   <p style={{ fontSize: 11, color: "#94a3b8", marginTop: 10 }}>
-                    ℹ️ Voting is open to all residents. Each flat/user can cast 1 vote.
+                    ℹ️ Voting is open to all residents. Select an option to cast your vote.
                   </p>
                 )}
               </div>
@@ -492,6 +652,39 @@ function Notices({ user }) {
             <button className="notice-secondary full-width" onClick={() => notify("Notice shared with your flat members.")}>
               Share with Family
             </button>
+            {(isAdmin || (selected.type === "Suggestion" && (selected.createdBy === user?.name || selected.createdBy === user?.username))) && (
+              <button
+                type="button"
+                className="full-width"
+                onClick={() => handleDeleteNotice(selected)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "8px",
+                  padding: "10px 16px",
+                  marginTop: "10px",
+                  background: "#fef2f2",
+                  color: "#dc2626",
+                  border: "1px solid #fecaca",
+                  borderRadius: "10px",
+                  fontWeight: "600",
+                  fontSize: "14px",
+                  cursor: "pointer",
+                  transition: "all 0.15s ease",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = "#fee2e2";
+                  e.currentTarget.style.borderColor = "#f87171";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = "#fef2f2";
+                  e.currentTarget.style.borderColor = "#fecaca";
+                }}
+              >
+                <Trash2 size={16} /> Delete {selected.type === "Poll" ? "Poll" : selected.type === "Suggestion" ? "Suggestion" : "Notice"}
+              </button>
+            )}
           </aside>
         )}
       </div>
@@ -637,6 +830,69 @@ function Notices({ user }) {
               </button>
             </footer>
           </form>
+        </div>
+      )}
+
+      {/* In-app Delete Confirmation Modal - Centered on main screen */}
+      {confirmDeleteNotice && (
+        <div className="notice-modal-backdrop" onClick={() => setConfirmDeleteNotice(null)}>
+          <div
+            className="notice-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: "min(450px, calc(100vw - 32px))", padding: "22px" }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: "#450a0a", color: "#f87171", display: "grid", placeItems: "center" }}>
+                <Trash2 size={20} />
+              </div>
+              <div>
+                <h2 style={{ fontSize: 17, margin: 0, color: "#fca5a5" }}>
+                  Delete {confirmDeleteNotice.type === "Poll" ? "Poll" : confirmDeleteNotice.type === "Suggestion" ? "Suggestion" : "Notice"}?
+                </h2>
+                <small style={{ color: "#94a3b8" }}>This action cannot be undone.</small>
+              </div>
+            </div>
+            <p style={{ color: "#cbd5e1", fontSize: 13, lineHeight: 1.5, margin: "12px 0 18px" }}>
+              Are you sure you want to delete:
+              <br />
+              <b style={{ color: "#f1f5f9", display: "block", marginTop: 4 }}>
+                "{confirmDeleteNotice.title}"
+              </b>
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteNotice(null)}
+                style={{
+                  padding: "9px 16px",
+                  borderRadius: 8,
+                  border: "1px solid #305077",
+                  background: "#132841",
+                  color: "#9bc9ff",
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={executeDeleteNotice}
+                style={{
+                  padding: "9px 18px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: "#dc2626",
+                  color: "#fff",
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                Yes, Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

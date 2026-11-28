@@ -13,6 +13,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import "./Activity.css";
 
 const defaultActivityItems = [
@@ -46,56 +47,60 @@ function formatActivityTime(dateStr) {
 
 export default function Activity() {
   const [category, setCategory] = useState("All Activity");
-  const [liveItems, setLiveItems] = useState([]);
+  const [liveItems, setLiveItems] = useState(() => getCachedData("activity_raw_notifs", []));
 
   useEffect(() => {
     apiRequest("/notifications?limit=30")
       .then((data) => {
         const notifs = data?.items || (Array.isArray(data) ? data : []);
         if (notifs.length > 0) {
-          const mapped = notifs.map((n) => {
-            let cat = "Notices";
-            let icon = Megaphone;
-            let color = "notices";
-
-            if (n.type === "Visitor") {
-              cat = "Visitors";
-              icon = UsersRound;
-              color = "visitors";
-            } else if (n.type === "Complaint" || n.type === "Maintenance") {
-              cat = "Complaints";
-              icon = Wrench;
-              color = "complaints";
-            } else if (n.type === "System" && (n.title || "").toLowerCase().includes("facility")) {
-              cat = "Facility Bookings";
-              icon = Dumbbell;
-              color = "facilities";
-            } else if (n.type === "System" && (n.title || "").toLowerCase().includes("maintenance due")) {
-              cat = "Payments";
-              icon = BadgeIndianRupee;
-              color = "payments";
-            } else if (n.type === "Security") {
-              cat = "Visitors";
-              icon = CircleUserRound;
-              color = "visitors";
-            }
-
-            return {
-              category: cat,
-              action: n.title,
-              detail: n.message,
-              time: formatActivityTime(n.createdAt),
-              icon,
-              color,
-            };
-          });
-          setLiveItems(mapped);
+          setLiveItems(notifs);
+          setCachedData("activity_raw_notifs", notifs);
         }
       })
       .catch(() => {});
   }, []);
 
-  const allItems = liveItems.length > 0 ? liveItems : defaultActivityItems;
+  const mappedLiveItems = useMemo(() => {
+    return (liveItems || []).map((n) => {
+      let cat = "Notices";
+      let icon = Megaphone;
+      let color = "notices";
+
+      if (n.type === "Visitor") {
+        cat = "Visitors";
+        icon = UsersRound;
+        color = "visitors";
+      } else if (n.type === "Complaint" || n.type === "Maintenance") {
+        cat = "Complaints";
+        icon = Wrench;
+        color = "complaints";
+      } else if (n.type === "System" && (n.title || "").toLowerCase().includes("facility")) {
+        cat = "Facility Bookings";
+        icon = Dumbbell;
+        color = "facilities";
+      } else if (n.type === "System" && (n.title || "").toLowerCase().includes("maintenance due")) {
+        cat = "Payments";
+        icon = BadgeIndianRupee;
+        color = "payments";
+      } else if (n.type === "Security") {
+        cat = "Visitors";
+        icon = CircleUserRound;
+        color = "visitors";
+      }
+
+      return {
+        category: cat,
+        action: n.title,
+        detail: n.message,
+        time: formatActivityTime(n.createdAt),
+        icon,
+        color,
+      };
+    });
+  }, [liveItems]);
+
+  const allItems = mappedLiveItems.length > 0 ? mappedLiveItems : defaultActivityItems;
 
   const visibleItems = useMemo(
     () => (category === "All Activity" ? allItems : allItems.filter((item) => item.category === category)),

@@ -4,6 +4,7 @@ import { NotificationsContext } from "./notifications";
 import EmergencyAlertOverlay from "../components/common/EmergencyAlertOverlay";
 import EmergencySosModal from "../components/common/EmergencySosModal";
 import { playNotificationPing } from "../utils/emergencySound";
+import { fetchActiveSocietyEmergency } from "../utils/emergencySync";
 
 /**
  * Loads the logged-in user's notifications from the backend and keeps them live.
@@ -18,11 +19,32 @@ export default function NotificationsProvider({ user, children }) {
   const [live, setLive] = useState(false);
   const [toast, setToast] = useState(null);
   const [activeEmergency, setActiveEmergency] = useState(null);
+  const [openSocietyEmergency, setOpenSocietyEmergency] = useState(null);
   const [showSosModal, setShowSosModal] = useState(false);
 
   const toastTimer = useRef();
   const seenIds = useRef(new Set());
-  const dismissedEmergencies = useRef(new Set());
+
+  const dismissedStorageKey = `smartSocietyDismissedEmergencies_${user?.username || "anon"}_${user?.role || "role"}`;
+
+  // Persistent per-user session dismissed emergencies so reload keeps silenced alerts,
+  // while switching user accounts still displays the emergency alert window with sound.
+  const getSessionDismissed = useCallback(() => {
+    try {
+      const saved = sessionStorage.getItem(dismissedStorageKey);
+      return new Set(saved ? JSON.parse(saved) : []);
+    } catch {
+      return new Set();
+    }
+  }, [dismissedStorageKey]);
+
+  const saveSessionDismissed = useCallback((set) => {
+    try {
+      sessionStorage.setItem(dismissedStorageKey, JSON.stringify([...set]));
+    } catch {}
+  }, [dismissedStorageKey]);
+
+  const dismissedEmergencies = useRef(getSessionDismissed());
   const activeEmergencyRef = useRef(activeEmergency);
   activeEmergencyRef.current = activeEmergency;
 
@@ -34,59 +56,43 @@ export default function NotificationsProvider({ user, children }) {
         setUnread(data.unread);
         setError("");
 
-        // Check if there is an unread emergency notification from recent minutes
-        const recentEmergency = data.items.find((item) => {
-          if (item.read) return false;
-          const title = (item.title || "").toUpperCase();
-          const isResolved = title.includes("RESOLVED") || title.includes("ALL CLEAR");
-          const isEmerg =
-            !isResolved &&
-            (item.type === "Emergency" ||
-              item.isEmergency ||
-              title.includes("EMERGENCY") ||
-              title.includes("SOS"));
-          if (!isEmerg) return false;
-          const ageMinutes = (Date.now() - new Date(item.createdAt).getTime()) / 60000;
-          return ageMinutes < 30; // within last 30 mins
-        });
-
-        if (
-          recentEmergency &&
-          !activeEmergencyRef.current &&
-          !dismissedEmergencies.current.has(recentEmergency.id) &&
-          !dismissedEmergencies.current.has(recentEmergency.refId)
-        ) {
-          setActiveEmergency(recentEmergency);
-        }
+        fetchActiveSocietyEmergency({ user, notifications: data.items })
+          .then((active) => {
+            setOpenSocietyEmergency(active || null);
+            if (
+              active &&
+              !activeEmergencyRef.current &&
+              !dismissedEmergencies.current.has(active.id) &&
+              !dismissedEmergencies.current.has(active.incidentId) &&
+              !dismissedEmergencies.current.has(active.refId)
+            ) {
+              setActiveEmergency(active);
+            }
+          })
+          .catch(() => {});
       })
-      .catch((err) =>
-        setError(err.message === "Failed to fetch" ? "Cannot reach the server" : err.message)
-      )
+      .catch((err) => {
+        setError(err.message === "Failed to fetch" ? "Cannot reach the server" : err.message);
+        fetchActiveSocietyEmergency({ user, notifications: [] })
+          .then((active) => setOpenSocietyEmergency(active || null))
+          .catch(() => {});
+      })
       .finally(() => setLoading(false));
+  }, [user]);
 
-    // Also check server for active unresolved emergency incident
-    apiRequest("/security/emergency/active")
-      .then((res) => {
-        if (
-          res &&
-          res.active &&
-          !activeEmergencyRef.current &&
-          !dismissedEmergencies.current.has(res.active.id)
-        ) {
-          setActiveEmergency({
-            id: res.active.id,
-            refId: res.active.id,
-            title: `🚨 EMERGENCY ALERT: ${(res.active.title || "SOS").toUpperCase()}`,
-            message: res.active.description,
-            location: res.active.location,
-            reportedBy: res.active.reportedBy,
-            flat: res.active.flat,
-            isEmergency: true,
-          });
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const prevUserKey = useRef(`${user?.username}_${user?.role}`);
+
+  // Reload per-user dismissed state when user account changes
+  useEffect(() => {
+    const currentKey = `${user?.username}_${user?.role}`;
+    if (prevUserKey.current !== currentKey) {
+      prevUserKey.current = currentKey;
+      dismissedEmergencies.current = getSessionDismissed();
+      setActiveEmergency(null);
+      setOpenSocietyEmergency(null);
+    }
+    refresh();
+  }, [user?.username, user?.role, getSessionDismissed, refresh]);
 
   // Live stream + polling fallback
   useEffect(() => {
@@ -113,9 +119,13 @@ export default function NotificationsProvider({ user, children }) {
           title.includes("SOS"));
 
       if (isEmerg) {
+        if (item?.id) dismissedEmergencies.current.delete(item.id);
+        if (item?.refId) dismissedEmergencies.current.delete(item.refId);
         setActiveEmergency(item);
+        setOpenSocietyEmergency(item);
       } else if (isResolved) {
         setActiveEmergency(null);
+        setOpenSocietyEmergency(null);
         setToast(item);
         window.clearTimeout(toastTimer.current);
         toastTimer.current = window.setTimeout(() => setToast(null), 6000);
@@ -132,19 +142,23 @@ export default function NotificationsProvider({ user, children }) {
       if (data?.id) dismissedEmergencies.current.delete(data.id);
       if (data?.incidentId) dismissedEmergencies.current.delete(data.incidentId);
       if (data?.refId) dismissedEmergencies.current.delete(data.refId);
+      saveSessionDismissed(dismissedEmergencies.current);
       setActiveEmergency(data);
+      setOpenSocietyEmergency(data);
     };
 
     const onEmergencyResolved = (data) => {
       if (data?.id) dismissedEmergencies.current.delete(data.id);
       if (data?.incidentId) dismissedEmergencies.current.delete(data.incidentId);
       if (data?.refId) dismissedEmergencies.current.delete(data.refId);
+      saveSessionDismissed(dismissedEmergencies.current);
       setActiveEmergency((curr) => {
         if (curr && (curr.id === data.id || curr.refId === data.id || curr.incidentId === data.id)) {
           return null;
         }
         return curr;
       });
+      setOpenSocietyEmergency(null);
       setToast({
         title: "✅ Emergency Resolved",
         message: "The active emergency has been cleared by security staff.",
@@ -202,9 +216,26 @@ export default function NotificationsProvider({ user, children }) {
 
     refresh();
     connect();
-    const poll = window.setInterval(refresh, 5000);
+    // Background polling fallback (12s) when visible
+    const poll = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      refresh();
+    }, 12000);
     const onFocus = () => refresh();
+    const onLocalResolved = () => {
+      setActiveEmergency(null);
+      setOpenSocietyEmergency(null);
+      refresh();
+    };
+    const onLocalBroadcast = (e) => {
+      if (e?.detail) {
+        setOpenSocietyEmergency(e.detail);
+      }
+      refresh();
+    };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("emergency:resolved", onLocalResolved);
+    window.addEventListener("emergency:broadcasted", onLocalBroadcast);
     return () => {
       stopped = true;
       controller?.abort();
@@ -212,6 +243,8 @@ export default function NotificationsProvider({ user, children }) {
       window.clearTimeout(toastTimer.current);
       window.clearInterval(poll);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("emergency:resolved", onLocalResolved);
+      window.removeEventListener("emergency:broadcasted", onLocalBroadcast);
     };
   }, [user, refresh]);
 
@@ -278,6 +311,8 @@ export default function NotificationsProvider({ user, children }) {
       toast,
       activeEmergency,
       setActiveEmergency,
+      openSocietyEmergency,
+      setOpenSocietyEmergency,
       showSosModal,
       setShowSosModal,
       triggerSos,
@@ -296,6 +331,7 @@ export default function NotificationsProvider({ user, children }) {
       live,
       toast,
       activeEmergency,
+      openSocietyEmergency,
       showSosModal,
       triggerSos,
       refresh,
@@ -324,6 +360,10 @@ export default function NotificationsProvider({ user, children }) {
               const match = items.find((n) => n.refId === activeEmergency.refId || n.id === activeEmergency.refId);
               if (match) markRead(match.id);
             }
+            if (activeEmergency?.incidentId) {
+              dismissedEmergencies.current.add(activeEmergency.incidentId);
+            }
+            saveSessionDismissed(dismissedEmergencies.current);
             setActiveEmergency(null);
           }}
           user={user}
@@ -337,6 +377,7 @@ export default function NotificationsProvider({ user, children }) {
         user={user}
         onAlertSent={(doc) => {
           setActiveEmergency(doc);
+          setOpenSocietyEmergency(doc);
         }}
       />
     </NotificationsContext.Provider>

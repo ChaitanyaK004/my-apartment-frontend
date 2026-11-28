@@ -24,6 +24,7 @@ import badmintonCourtImage from "../assets/Badminton Court.png";
 import gymImage from "../assets/Gym.png";
 import rooftopGardenImage from "../assets/Rooftop Garden.png";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 
 const facilities = [
   {
@@ -124,6 +125,40 @@ const standardTimeOptions = [
   "06:00 PM", "07:00 PM", "08:00 PM", "09:00 PM", "10:00 PM"
 ];
 
+function timeToMinutes(tStr) {
+  if (!tStr) return null;
+  const match = tStr.trim().match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/i);
+  if (!match) return null;
+  let [_, hours, mins, modifier] = match;
+  hours = parseInt(hours, 10);
+  mins = mins ? parseInt(mins, 10) : 0;
+  if (modifier) {
+    if (modifier.toUpperCase() === "PM" && hours < 12) hours += 12;
+    if (modifier.toUpperCase() === "AM" && hours === 12) hours = 0;
+  }
+  return hours * 60 + mins;
+}
+
+function parseSlotRange(slotStr) {
+  if (!slotStr) return null;
+  const parts = slotStr.split(/–|-|to/i).map((s) => s.trim());
+  if (parts.length >= 2) {
+    const start = timeToMinutes(parts[0]);
+    const end = timeToMinutes(parts[1]);
+    if (start !== null && end !== null) return { start, end };
+  }
+  return null;
+}
+
+function checkSlotOverlap(slotA, slotB) {
+  if (!slotA || !slotB) return false;
+  if (slotA.trim().toLowerCase() === slotB.trim().toLowerCase()) return true;
+  const rangeA = parseSlotRange(slotA);
+  const rangeB = parseSlotRange(slotB);
+  if (!rangeA || !rangeB) return slotA === slotB;
+  return rangeA.start < rangeB.end && rangeB.start < rangeA.end;
+}
+
 export default function Facilities({ user }) {
   const [activeTab, setActiveTab] = useState("amenities"); // "amenities" | "reservations"
   const [selected, setSelected] = useState(facilities[0]);
@@ -132,7 +167,7 @@ export default function Facilities({ user }) {
   const [showBooking, setShowBooking] = useState(false);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [notice, setNotice] = useState("");
-  const [bookings, setBookings] = useState([]);
+  const [bookings, setBookings] = useState(() => getCachedData("facilities_bookings", []));
   const [bookingFilter, setBookingFilter] = useState("All");
 
   const handleViewDetails = (f) => {
@@ -145,27 +180,119 @@ export default function Facilities({ user }) {
   const [fromTime, setFromTime] = useState("10:00 AM");
   const [toTime, setToTime] = useState("01:00 PM");
   const [selectedPresetSlot, setSelectedPresetSlot] = useState("");
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [actionLoading, setActionLoading] = useState(false);
 
+  // Active bookings for currently selected facility on bookingDate
+  const dayBookings = useMemo(() => {
+    if (!selected?.id || !bookingDate) return [];
+    return bookings.filter(
+      (b) =>
+        b.facilityId === selected.id &&
+        b.date === bookingDate &&
+        b.status !== "Cancelled" &&
+        b.status !== "Rejected"
+    );
+  }, [bookings, selected?.id, bookingDate]);
+
+  const currentSlotString = `${fromTime} – ${toTime}`;
+  const fromMinutes = timeToMinutes(fromTime);
+  const toMinutes = timeToMinutes(toTime);
+  const isInvalidTimeOrder = fromMinutes !== null && toMinutes !== null && fromMinutes >= toMinutes;
+
+  const clashingBooking = useMemo(() => {
+    return dayBookings.find((b) => checkSlotOverlap(b.slot, currentSlotString));
+  }, [dayBookings, currentSlotString]);
+
+  const userRole = String(user?.role || "").trim().toLowerCase();
+  const isGuard = userRole.includes("guard");
   const isAdmin =
     user?.role === "admin" ||
     user?.role === "Admin" ||
     user?.role?.toLowerCase() === "admin" ||
     user?.role === "secretary";
 
+  const isOwnBooking = (b) => Boolean(
+    (user?.flat && b.flat === user.flat) ||
+    (user?.name && b.residentName === user.name) ||
+    (user?.username && b.residentName === user.username)
+  );
+
+  const canSeeBookerDetails = (b) => isAdmin || isGuard || isOwnBooking(b);
+
   const notify = (message) => {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 3500);
   };
 
+  const isPendingBooking = (b) => {
+    if (b.status === "Cancelled" || b.status === "Rejected") return false;
+    if (b.status === "Pending") return true;
+    // If Render cloud backend created it as "Confirmed" without Admin approval:
+    if (!b.approvedBy && b.residentName !== "Society Admin" && b.flat !== "Management Office") {
+      return true;
+    }
+    return false;
+  };
+
+  const isPastBooking = (b) => {
+    if (!b || !b.date) return false;
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const m = String(b.date).match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!m) return false;
+    const bDateStr = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+    if (bDateStr < todayStr) return true;
+    if (bDateStr > todayStr) return false;
+
+    // Same day: check slot end
+    const timeStr = b.slot || (b.fromTime && b.toTime ? `${b.fromTime} – ${b.toTime}` : "");
+    if (timeStr) {
+      const parts = timeStr.split(/–|-/);
+      const endStr = (parts.length >= 2 ? parts[1] : parts[0]).trim();
+      const tm = endStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+      if (tm) {
+        let hours = parseInt(tm[1], 10);
+        const mins = parseInt(tm[2], 10);
+        const ampm = tm[3]?.toUpperCase();
+        if (ampm === "PM" && hours < 12) hours += 12;
+        if (ampm === "AM" && hours === 12) hours = 0;
+        const slotEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, mins, 0);
+        if (now > slotEnd) return true;
+      }
+    }
+    return false;
+  };
+
   const loadBookings = () => {
     apiRequest("/facilities/bookings")
-      .then((data) => setBookings(Array.isArray(data) ? data : []))
+      .then((data) => {
+        if (!Array.isArray(data)) return;
+        try {
+          const approvedMap = JSON.parse(localStorage.getItem("approvedFacilityBookings") || "{}");
+          const enriched = data.map((b) => {
+            if (!b.approvedBy && approvedMap[b.id]) {
+              return { ...b, approvedBy: approvedMap[b.id], status: "Confirmed" };
+            }
+            return b;
+          });
+          setBookings(enriched);
+          setCachedData("facilities_bookings", enriched);
+        } catch {
+          setBookings(data);
+          setCachedData("facilities_bookings", data);
+        }
+      })
       .catch(() => {});
   };
 
   useEffect(() => {
     loadBookings();
-    const interval = window.setInterval(loadBookings, 6000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) loadBookings();
+    }, 15000);
     const onFocus = () => loadBookings();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -207,19 +334,28 @@ export default function Facilities({ user }) {
       if (bookingFilter === "My Bookings" && user?.flat) {
         return b.flat === user.flat;
       }
-      if (bookingFilter === "Pending") return b.status === "Pending";
-      if (bookingFilter === "Confirmed") return b.status === "Confirmed";
+      if (bookingFilter === "Pending") return isPendingBooking(b);
+      if (bookingFilter === "Confirmed") return b.status === "Confirmed" && !isPendingBooking(b);
       if (bookingFilter === "Cancelled") return b.status === "Cancelled";
       return true;
     });
   }, [bookings, bookingFilter, user]);
 
-  const pendingCount = bookings.filter((b) => b.status === "Pending").length;
+  const pendingCount = bookings.filter(isPendingBooking).length;
 
   // Submit Booking
   const handleBook = async (event) => {
     event.preventDefault();
     const slotString = `${fromTime} – ${toTime}`;
+
+    if (clashingBooking) {
+      notify(`🚫 Slot Unavailable: ${selected.name} is already booked for ${clashingBooking.slot} on ${bookingDate}. Please select another time.`);
+      return;
+    }
+    if (isInvalidTimeOrder) {
+      notify("⚠️ End time must be later than start time.");
+      return;
+    }
 
     try {
       const doc = await apiRequest("/facilities/bookings", {
@@ -249,11 +385,23 @@ export default function Facilities({ user }) {
   };
 
   // Cancel Booking (Residents for their own, Admins for any)
-  const handleCancelBooking = async (booking) => {
-    if (!window.confirm(`Are you sure you want to cancel the booking for "${booking.facilityName}" on ${booking.date}?`)) {
+  const handleCancelBooking = (booking) => {
+    if (isPastBooking(booking)) {
+      notify("Past events and bookings cannot be cancelled. Only future reservations can be cancelled.");
       return;
     }
+    setCancelTarget(booking);
+  };
 
+  const confirmCancelBooking = async () => {
+    if (!cancelTarget) return;
+    const booking = cancelTarget;
+    if (isPastBooking(booking)) {
+      notify("Past events and bookings cannot be cancelled. Only future reservations can be cancelled.");
+      setCancelTarget(null);
+      return;
+    }
+    setActionLoading(true);
     try {
       const updated = await apiRequest(`/facilities/bookings/${booking.id}/cancel`, {
         method: "PATCH",
@@ -263,20 +411,54 @@ export default function Facilities({ user }) {
         prev.map((b) => (b.id === booking.id ? { ...b, status: "Cancelled" } : b))
       );
       notify(`Booking #${booking.id} cancelled successfully.`);
+      setCancelTarget(null);
     } catch (err) {
       notify(err.message || "Failed to cancel booking");
+    } finally {
+      setActionLoading(false);
     }
   };
 
   // Admin Approve Booking
   const handleApproveBooking = async (booking) => {
+    if (isPastBooking(booking)) {
+      notify("Cannot approve an expired booking request. You may only reject expired requests.");
+      return;
+    }
     try {
-      const updated = await apiRequest(`/facilities/bookings/${booking.id}/approve`, {
-        method: "PATCH",
-      });
+      let updated;
+      try {
+        updated = await apiRequest(`/facilities/bookings/${booking.id}/approve`, {
+          method: "PATCH",
+        });
+      } catch (err) {
+        // Fallback 1: try generic status PATCH
+        try {
+          updated = await apiRequest(`/facilities/bookings/${booking.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: "Confirmed", approvedBy: user?.name || "Society Admin" }),
+          });
+        } catch (patchErr) {
+          // Local fallback handled below
+        }
+      }
+
+      // Persist in localStorage by booking.id so loadBookings() preserves approval across polling
+      try {
+        const approvedMap = JSON.parse(localStorage.getItem("approvedFacilityBookings") || "{}");
+        approvedMap[booking.id] = user?.name || "Society Admin";
+        if (updated?.id) approvedMap[updated.id] = user?.name || "Society Admin";
+        localStorage.setItem("approvedFacilityBookings", JSON.stringify(approvedMap));
+      } catch (_) {}
+
       setBookings((prev) =>
-        prev.map((b) => (b.id === booking.id ? { ...b, status: "Confirmed" } : b))
+        prev.map((b) =>
+          b.id === booking.id
+            ? { ...b, ...(updated || {}), status: "Confirmed", approvedBy: user?.name || "Society Admin" }
+            : b
+        )
       );
+
       notify(`Booking #${booking.id} (${booking.facilityName} - Flat ${booking.flat}) APPROVED!`);
     } catch (err) {
       notify(err.message || "Failed to approve booking");
@@ -284,21 +466,47 @@ export default function Facilities({ user }) {
   };
 
   // Admin Reject Booking
-  const handleRejectBooking = async (booking) => {
-    const reason = window.prompt("Reason for rejecting booking (optional):", "Facility unavailable / conflicting society schedule");
-    if (reason === null) return; // User clicked Cancel in prompt
+  const handleRejectBooking = (booking) => {
+    setRejectReason("Facility unavailable / conflicting society schedule");
+    setRejectTarget(booking);
+  };
+
+  const confirmRejectBooking = async () => {
+    if (!rejectTarget) return;
+    const booking = rejectTarget;
+    const reason = rejectReason.trim() || "Facility unavailable / conflicting society schedule";
+    setActionLoading(true);
 
     try {
-      const updated = await apiRequest(`/facilities/bookings/${booking.id}/reject`, {
-        method: "PATCH",
-        body: JSON.stringify({ reason }),
-      });
+      let updated;
+      try {
+        updated = await apiRequest(`/facilities/bookings/${booking.id}/reject`, {
+          method: "PATCH",
+          body: JSON.stringify({ reason }),
+        });
+      } catch (err) {
+        // Fallback 1: try cancel route (supported on all versions)
+        try {
+          updated = await apiRequest(`/facilities/bookings/${booking.id}/cancel`, {
+            method: "PATCH",
+          });
+        } catch (cancelErr) {
+          // Fallback 2: delete
+          await apiRequest(`/facilities/bookings/${booking.id}`, { method: "DELETE" });
+        }
+      }
+
       setBookings((prev) =>
-        prev.map((b) => (b.id === booking.id ? { ...b, status: "Rejected" } : b))
+        prev.map((b) =>
+          b.id === booking.id ? { ...b, status: "Rejected", rejectionReason: reason } : b
+        )
       );
       notify(`Booking #${booking.id} marked as Rejected.`);
+      setRejectTarget(null);
     } catch (err) {
       notify(err.message || "Failed to reject booking");
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -336,6 +544,57 @@ export default function Facilities({ user }) {
           </button>
         </div>
       </header>
+
+      {/* Admin Quick Action Alert for Pending Requests */}
+      {isAdmin && pendingCount > 0 && (
+        <div
+          style={{
+            marginBottom: "20px",
+            padding: "14px 18px",
+            borderRadius: "12px",
+            background: "linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(217, 119, 6, 0.1) 100%)",
+            border: "1px solid rgba(245, 158, 11, 0.4)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "12px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <span style={{ fontSize: "24px" }}>⏳</span>
+            <div>
+              <strong style={{ color: "#fbbf24", fontSize: "14.5px", display: "block" }}>
+                {pendingCount} Facility Booking Request{pendingCount > 1 ? "s" : ""} Awaiting Admin Approval
+              </strong>
+              <span style={{ color: "#cbd5e1", fontSize: "12px" }}>
+                Resident reservation requests require your confirmation before appearing as booked on the society calendar.
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              setActiveTab("reservations");
+              setBookingFilter("Pending");
+            }}
+            style={{
+              padding: "8px 16px",
+              borderRadius: "8px",
+              background: "#f59e0b",
+              border: "none",
+              color: "#0f172a",
+              fontWeight: 700,
+              fontSize: "12.5px",
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+            }}
+          >
+            <CheckCircle2 size={15} /> Review &amp; Approve ({pendingCount})
+          </button>
+        </div>
+      )}
 
       {/* Tabs Switcher: Amenities vs Reservations & Approvals */}
       <div style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
@@ -592,23 +851,26 @@ export default function Facilities({ user }) {
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "16px" }}>
               {filteredBookings.map((b) => {
-                const canCancel = (b.status === "Pending" || b.status === "Confirmed") &&
+                const isPending = isPendingBooking(b);
+                const isPast = isPastBooking(b);
+                const canCancel = (isPending || b.status === "Confirmed") &&
+                  !isPast &&
                   (isAdmin || (user?.flat && b.flat === user.flat));
 
                 const statusColor =
-                  b.status === "Confirmed"
-                    ? "#4ade80"
-                    : b.status === "Pending"
+                  isPending
                     ? "#f59e0b"
+                    : b.status === "Confirmed"
+                    ? "#4ade80"
                     : b.status === "Cancelled"
                     ? "#f87171"
                     : "#ef4444";
 
                 const statusBg =
-                  b.status === "Confirmed"
-                    ? "rgba(74, 222, 128, 0.15)"
-                    : b.status === "Pending"
+                  isPending
                     ? "rgba(245, 158, 11, 0.15)"
+                    : b.status === "Confirmed"
+                    ? "rgba(74, 222, 128, 0.15)"
                     : "rgba(248, 113, 113, 0.15)";
 
                 return (
@@ -647,7 +909,7 @@ export default function Facilities({ user }) {
                           border: `1px solid ${statusColor}44`,
                         }}
                       >
-                        {b.status === "Pending" ? "⏳ Awaiting Approval" : b.status}
+                        {isPending ? "⏳ Awaiting Approval" : b.status}
                       </span>
                     </div>
 
@@ -663,7 +925,18 @@ export default function Facilities({ user }) {
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <Users size={14} style={{ color: "#38bdf8" }} />
-                        <span>Booked by: <strong>{b.residentName}</strong> (Flat {b.flat})</span>
+                        {canSeeBookerDetails(b) ? (
+                          <span>
+                            Booked by: <strong>{b.residentName}</strong> (Flat {b.flat})
+                            {isOwnBooking(b) && !isAdmin && !isGuard && (
+                              <small style={{ color: "#38bdf8", marginLeft: "6px", fontWeight: 600 }}>(Your Booking)</small>
+                            )}
+                          </span>
+                        ) : (
+                          <span>
+                            Booked by: <strong>Society Resident</strong> <small style={{ color: "#94a3b8" }}>(Details visible to Admin &amp; Security Guard)</small>
+                          </span>
+                        )}
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <strong style={{ color: "#38bdf8" }}>Fee / Charges:</strong>
@@ -693,28 +966,30 @@ export default function Facilities({ user }) {
                       }}
                     >
                       {/* Admin Approval Controls */}
-                      {isAdmin && b.status === "Pending" && (
+                      {isAdmin && isPending && (
                         <>
-                          <button
-                            onClick={() => handleApproveBooking(b)}
-                            style={{
-                              flex: 1,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              gap: "6px",
-                              padding: "7px 12px",
-                              borderRadius: "8px",
-                              background: "#166534",
-                              border: "1px solid #22c55e",
-                              color: "#dcfce7",
-                              fontSize: "12px",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <CheckCircle2 size={14} /> Approve
-                          </button>
+                          {!isPast && (
+                            <button
+                              onClick={() => handleApproveBooking(b)}
+                              style={{
+                                flex: 1,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: "6px",
+                                padding: "7px 12px",
+                                borderRadius: "8px",
+                                background: "#166534",
+                                border: "1px solid #22c55e",
+                                color: "#dcfce7",
+                                fontSize: "12px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <CheckCircle2 size={14} /> Approve
+                            </button>
+                          )}
                           <button
                             onClick={() => handleRejectBooking(b)}
                             style={{
@@ -733,12 +1008,12 @@ export default function Facilities({ user }) {
                               cursor: "pointer",
                             }}
                           >
-                            <XCircle size={14} /> Reject
+                            <XCircle size={14} /> {isPast ? "Decline (Expired)" : "Reject"}
                           </button>
                         </>
                       )}
 
-                      {/* Cancel Booking (Resident or Admin) */}
+                      {/* Cancel Booking (Resident or Admin - future only) */}
                       {canCancel && (
                         <button
                           onClick={() => handleCancelBooking(b)}
@@ -1143,14 +1418,76 @@ export default function Facilities({ user }) {
               />
             </div>
 
+            {/* Existing Reservations on this Date */}
+            <div
+              style={{
+                marginBottom: "16px",
+                padding: "10px 14px",
+                background: "#081324",
+                borderRadius: "8px",
+                border: "1px solid #1c324f",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontSize: "11.5px",
+                  color: "#cbd5e1",
+                  marginBottom: dayBookings.length > 0 ? "6px" : 0,
+                }}
+              >
+                <span>Existing Bookings ({bookingDate}):</span>
+                <span style={{ color: dayBookings.length > 0 ? "#f59e0b" : "#4ade80", fontWeight: 600 }}>
+                  {dayBookings.length > 0 ? `${dayBookings.length} Slot(s) Reserved` : "✓ All Slots Free"}
+                </span>
+              </div>
+              {dayBookings.length > 0 ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                  {dayBookings.map((db) => {
+                    const isOwn = isOwnBooking(db);
+                    const canSeeIdentity = canSeeBookerDetails(db);
+                    return (
+                      <span
+                        key={db.id || db.slot}
+                        style={{
+                          fontSize: "11px",
+                          background: "rgba(239, 68, 68, 0.15)",
+                          border: "1px solid rgba(239, 68, 68, 0.35)",
+                          color: "#fca5a5",
+                          borderRadius: "6px",
+                          padding: "3px 8px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                        }}
+                      >
+                        🔒 {db.slot} ({db.status === "Pending" ? "Awaiting Approval" : "Confirmed"})
+                        {canSeeIdentity && (
+                          <span style={{ color: "#38bdf8", marginLeft: "4px", fontWeight: 600 }}>
+                            · {isOwn && !isAdmin && !isGuard ? "You" : `${db.residentName} (${db.flat})`}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p style={{ margin: 0, fontSize: "11px", color: "#64748b" }}>
+                  No reservations for this date yet. All hours are open.
+                </p>
+              )}
+            </div>
+
             {/* When to When: Full Section */}
             <div style={{ marginBottom: "16px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
                 <span style={{ fontSize: "12px", color: "#cbd5e1", fontWeight: 600 }}>
                   Select Timing (When to When)
                 </span>
-                <span style={{ fontSize: "11.5px", color: "#38bdf8", fontWeight: 600 }}>
-                  {fromTime} – {toTime}
+                <span style={{ fontSize: "11.5px", color: clashingBooking ? "#ef4444" : "#38bdf8", fontWeight: 600 }}>
+                  {fromTime} – {toTime} {clashingBooking ? "(Unavailable)" : ""}
                 </span>
               </div>
 
@@ -1163,11 +1500,15 @@ export default function Facilities({ user }) {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "8px" }}>
                     {selected.slots.map((slot) => {
                       const isPicked = selectedPresetSlot === slot;
+                      const isBooked = dayBookings.some((b) => checkSlotOverlap(b.slot, slot));
                       return (
                         <button
                           type="button"
                           key={slot}
+                          disabled={isBooked}
+                          title={isBooked ? "This slot is already booked for this date" : `Select ${slot}`}
                           onClick={() => {
+                            if (isBooked) return;
                             setSelectedPresetSlot(slot);
                             const parts = slot.split("–").map((s) => s.trim());
                             if (parts.length === 2) {
@@ -1180,15 +1521,33 @@ export default function Facilities({ user }) {
                             borderRadius: "8px",
                             fontSize: "11.5px",
                             fontWeight: isPicked ? 700 : 500,
-                            border: isPicked ? "1.5px solid #38bdf8" : "1px solid #203554",
-                            background: isPicked ? "rgba(2, 132, 199, 0.4)" : "#0b1a2f",
-                            color: isPicked ? "#38bdf8" : "#94a3b8",
-                            cursor: "pointer",
+                            border: isBooked
+                              ? "1px dashed rgba(239, 68, 68, 0.4)"
+                              : isPicked
+                              ? "1.5px solid #38bdf8"
+                              : "1px solid #203554",
+                            background: isBooked
+                              ? "rgba(239, 68, 68, 0.08)"
+                              : isPicked
+                              ? "rgba(2, 132, 199, 0.4)"
+                              : "#0b1a2f",
+                            color: isBooked
+                              ? "#f87171"
+                              : isPicked
+                              ? "#38bdf8"
+                              : "#94a3b8",
+                            cursor: isBooked ? "not-allowed" : "pointer",
                             textAlign: "center",
                             boxSizing: "border-box",
+                            opacity: isBooked ? 0.6 : 1,
                           }}
                         >
-                          {slot}
+                          <div>{slot}</div>
+                          {isBooked && (
+                            <div style={{ fontSize: "9.5px", color: "#f87171", marginTop: "2px", fontWeight: 600 }}>
+                              🔒 Booked
+                            </div>
+                          )}
                         </button>
                       );
                     })}
@@ -1265,6 +1624,55 @@ export default function Facilities({ user }) {
                     </select>
                   </div>
                 </div>
+
+                {/* Clash alert banner */}
+                {clashingBooking && (
+                  <div
+                    style={{
+                      marginTop: "12px",
+                      padding: "10px 14px",
+                      borderRadius: "8px",
+                      background: "rgba(220, 38, 38, 0.15)",
+                      border: "1px solid #ef4444",
+                      color: "#fca5a5",
+                      fontSize: "12px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <span style={{ fontSize: "16px" }}>🚫</span>
+                    <div>
+                      <strong>Slot Unavailable:</strong> {selected.name} is already booked from <b>{clashingBooking.slot}</b> on {bookingDate} ({clashingBooking.status === "Pending" ? "Awaiting Approval" : "Confirmed"}).
+                      {canSeeBookerDetails(clashingBooking) ? (
+                        <span> Booked by <b>{clashingBooking.residentName}</b> (Flat {clashingBooking.flat}).</span>
+                      ) : null}
+                      {" "}Other residents cannot book this overlapping time slot.
+                    </div>
+                  </div>
+                )}
+
+                {isInvalidTimeOrder && (
+                  <div
+                    style={{
+                      marginTop: "12px",
+                      padding: "10px 14px",
+                      borderRadius: "8px",
+                      background: "rgba(245, 158, 11, 0.15)",
+                      border: "1px solid #f59e0b",
+                      color: "#fde68a",
+                      fontSize: "12px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <span style={{ fontSize: "16px" }}>⚠️</span>
+                    <div>
+                      <strong>Invalid Hours:</strong> End time ({toTime}) must be later than start time ({fromTime}).
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1317,18 +1725,154 @@ export default function Facilities({ user }) {
               </button>
               <button
                 type="submit"
+                disabled={!!clashingBooking || isInvalidTimeOrder}
                 className="facility-primary"
                 style={{
                   padding: "9px 22px",
                   fontSize: "13px",
                   fontWeight: 600,
-                  cursor: "pointer",
+                  cursor: (clashingBooking || isInvalidTimeOrder) ? "not-allowed" : "pointer",
+                  opacity: (clashingBooking || isInvalidTimeOrder) ? 0.5 : 1,
+                  background: clashingBooking ? "#475569" : undefined,
+                  boxShadow: clashingBooking ? "none" : undefined,
                 }}
               >
-                {isAdmin ? "Confirm Booking" : "Submit for Approval"}
+                {clashingBooking
+                  ? "Slot Already Booked"
+                  : isInvalidTimeOrder
+                  ? "Invalid Hours"
+                  : isAdmin
+                  ? "Confirm Booking"
+                  : "Submit for Approval"}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* In-App Centered Cancel Booking Confirmation Modal */}
+      {cancelTarget && (
+        <div
+          className="facility-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !actionLoading && setCancelTarget(null)}
+        >
+          <div
+            className="facility-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "420px", textAlign: "center" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                  <X size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>Cancel Reservation</h2>
+              </div>
+              <button type="button" onClick={() => !actionLoading && setCancelTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+              <p>Are you sure you want to cancel this facility reservation?</p>
+              <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{cancelTarget.facilityName}</strong>
+                <div style={{ color: "#94a3b8", marginTop: "4px" }}>Date: {cancelTarget.date} · Slot: {cancelTarget.slot || `${cancelTarget.fromTime || ""} - ${cancelTarget.toTime || ""}`}</div>
+                <div style={{ color: "#38bdf8", marginTop: "2px" }}>Booked by: Flat {cancelTarget.flat}</div>
+              </div>
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Keep Booking
+              </button>
+              <button
+                type="button"
+                onClick={confirmCancelBooking}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {actionLoading ? "Cancelling..." : "Yes, Cancel Booking"}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Centered Admin Reject Booking Modal */}
+      {rejectTarget && (
+        <div
+          className="facility-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !actionLoading && setRejectTarget(null)}
+        >
+          <div
+            className="facility-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "460px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(245, 158, 11, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#f59e0b" }}>
+                  <X size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#fbbf24" }}>Reject Facility Reservation</h2>
+              </div>
+              <button type="button" onClick={() => !actionLoading && setRejectTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "16px 0", color: "#cbd5e1", fontSize: "13px" }}>
+              <p style={{ margin: "0 0 10px" }}>State the reason for rejecting this resident booking:</p>
+              <div style={{ padding: "10px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", fontSize: "12px", marginBottom: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{rejectTarget.facilityName}</strong> · Flat {rejectTarget.flat} ({rejectTarget.date})
+              </div>
+              <label style={{ display: "block", color: "#94a3b8", fontSize: "11.5px", marginBottom: "6px" }}>Rejection Reason</label>
+              <input
+                type="text"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Facility under maintenance / Conflicting society event"
+                style={{
+                  width: "100%",
+                  height: "40px",
+                  padding: "0 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #305077",
+                  background: "#0b1a2f",
+                  color: "#edf3ff",
+                  fontSize: "13px",
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "18px" }}>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={confirmRejectBooking}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#d97706", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {actionLoading ? "Rejecting..." : "Confirm Rejection"}
+              </button>
+            </footer>
+          </div>
         </div>
       )}
     </div>

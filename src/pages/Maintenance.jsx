@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ClipboardList, Clock3, Hammer, Pencil, Phone, Play, Plus, RefreshCw, Trash2, UserPlus, Users, Wrench, X } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData } from "../services/cache";
 import { fmtDateTime, resizeImage } from "../utils/image";
 import useToast from "../utils/useToast";
 import useSubmit from "../utils/useSubmit";
@@ -22,24 +23,43 @@ export default function Maintenance({ user }) {
 
   const [tab, setTab] = useState("requests");
   const [toast, notify] = useToast();
-  const [requests, setRequests] = useState([]);
-  const [staff, setStaff] = useState([]);
-  const [summary, setSummary] = useState(null);
+  const [requests, setRequests] = useState(() => getCachedData("maint_requests", []));
+  const [staff, setStaff] = useState(() => getCachedData("maint_staff", []));
+  const [summary, setSummary] = useState(() => getCachedData("maint_summary", null));
   const [selectedId, setSelectedId] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => !getCachedData("maint_requests", []).length && !getCachedData("maint_staff", []).length
+  );
   const [loadError, setLoadError] = useState("");
   const [modal, setModal] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
   const [q, setQ] = useState(""); const [statusF, setStatusF] = useState("All Status"); const [prioF, setPrioF] = useState("All Priority"); const [catF, setCatF] = useState("All Categories");
   const [staffQ, setStaffQ] = useState(""); const [staffCat, setStaffCat] = useState("All Categories"); const [staffStatus, setStaffStatus] = useState("All Status");
 
   const fail = useCallback((err) => notify(err.message === "Failed to fetch" ? "Cannot reach the server. Is the backend running?" : err.message, "error"), [notify]);
 
-  const load = useCallback(() =>
-    Promise.all([apiRequest("/maintenance/requests"), apiRequest("/maintenance/staff"), apiRequest("/maintenance/summary")])
-      .then(([r, s, sum]) => { setRequests(r); setStaff(s); setSummary(sum); setLoadError(""); })
+  const load = useCallback((isManual = false) => {
+    const reqOpts = isManual ? { noCache: true } : {};
+    return Promise.all([
+      apiRequest("/maintenance/requests", reqOpts),
+      apiRequest("/maintenance/staff", reqOpts),
+      apiRequest("/maintenance/summary", reqOpts),
+    ])
+      .then(([r, s, sum]) => {
+        setRequests(r);
+        setStaff(s);
+        setSummary(sum);
+        setCachedData("maint_requests", r);
+        setCachedData("maint_staff", s);
+        setCachedData("maint_summary", sum);
+        setLoadError("");
+      })
       .catch((err) => setLoadError(err.message === "Failed to fetch" ? "Cannot reach the server. Start the backend and press Refresh." : err.message))
-      .finally(() => setLoading(false)), []);
+      .finally(() => setLoading(false));
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   const refreshMeta = () => Promise.all([apiRequest("/maintenance/staff"), apiRequest("/maintenance/summary")]).then(([s, sum]) => { setStaff(s); setSummary(sum); }).catch(() => {});
@@ -55,16 +75,26 @@ export default function Maintenance({ user }) {
   const setStatus = async (r, status, note) => {
     try { putRequest(await apiRequest(`/maintenance/requests/${r.id}/status`, { method: "PATCH", body: JSON.stringify({ status, note }) })); notify(`${r.id} is now ${status}.`); } catch (err) { fail(err); }
   };
-  const cancelRequest = async (r) => {
-    if (!window.confirm(isAdmin ? `Delete request ${r.id}?` : `Cancel your request "${r.title}"?`)) return;
-    try { await apiRequest(`/maintenance/requests/${r.id}`, { method: "DELETE" }); setRequests((l) => l.filter((x) => x.id !== r.id)); setSelectedId(null); refreshMeta(); notify(isAdmin ? "Request deleted." : "Request cancelled."); } catch (err) { fail(err); }
+  const cancelRequest = (r) => {
+    setCancelTarget(r);
+  };
+  const confirmCancelRequest = async () => {
+    if (!cancelTarget) return;
+    const r = cancelTarget;
+    setActionLoading(true);
+    try { await apiRequest(`/maintenance/requests/${r.id}`, { method: "DELETE" }); setRequests((l) => l.filter((x) => x.id !== r.id)); setSelectedId(null); refreshMeta(); notify(isAdmin ? "Request deleted." : "Request cancelled."); setCancelTarget(null); } catch (err) { fail(err); } finally { setActionLoading(false); }
   };
   const setWork = async (s, workStatus) => {
     try { putStaff(await apiRequest(`/maintenance/staff/${s.id}`, { method: "PATCH", body: JSON.stringify({ workStatus }) })); refreshMeta(); notify(`${s.name} is now ${workStatus}.`); } catch (err) { fail(err); }
   };
-  const deleteStaff = async (s) => {
-    if (!window.confirm(`Remove ${s.name} from the maintenance team?`)) return;
-    try { await apiRequest(`/maintenance/staff/${s.id}`, { method: "DELETE" }); setStaff((l) => l.filter((x) => x.id !== s.id)); refreshMeta(); notify("Staff member removed."); } catch (err) { fail(err); }
+  const deleteStaff = (s) => {
+    setDeleteStaffTarget(s);
+  };
+  const confirmDeleteStaff = async () => {
+    if (!deleteStaffTarget) return;
+    const s = deleteStaffTarget;
+    setActionLoading(true);
+    try { await apiRequest(`/maintenance/staff/${s.id}`, { method: "DELETE" }); setStaff((l) => l.filter((x) => x.id !== s.id)); refreshMeta(); notify("Staff member removed."); setDeleteStaffTarget(null); } catch (err) { fail(err); } finally { setActionLoading(false); }
   };
 
   const by = summary?.byStatus || {};
@@ -74,7 +104,7 @@ export default function Maintenance({ user }) {
     <Toast toast={toast} />
     <header className="management-title"><div><span>MAINTENANCE TEAM</span><h1>{isStaff ? "My Work" : "Maintenance"}</h1><p>{isResident ? "Report a problem at home and follow it until it is fixed." : isStaff ? "See the jobs assigned to you, update progress and mark them completed." : "Assign requests to the right person and keep every job moving."}</p></div>
       <div className="ops-head-actions">
-        <button className="management-secondary" onClick={() => { load(); notify("Refreshed."); }}><RefreshCw size={15} /> Refresh</button>
+        <button className="management-secondary" onClick={() => { load(true); notify("Refreshed."); }}><RefreshCw size={15} /> Refresh</button>
         {isAdmin && <button className="management-secondary" onClick={() => { setTab("team"); setModal({ kind: "staff" }); }}><UserPlus size={16} /> Add team member</button>}
         {(isResident || isAdmin || isStaff) && <button className="management-primary" onClick={() => setModal({ kind: "request" })}><Plus size={16} /> {isAdmin ? "Log a request" : "New request"}</button>}
       </div>
@@ -132,6 +162,114 @@ export default function Maintenance({ user }) {
     {modal?.kind === "assign" && <AssignForm item={modal.item} staff={staff} onClose={() => setModal(null)} onSaved={(r) => { putRequest(r); setModal(null); notify(`${r.id} assigned to ${r.assignedToName}.`); }} onError={fail} />}
     {modal?.kind === "progress" && <ProgressForm item={modal.item} isAdmin={isAdmin} onClose={() => setModal(null)} onSaved={(r) => { putRequest(r); setModal(null); notify(`${r.id} updated.`); }} onError={fail} />}
     {modal?.kind === "staff" && <StaffForm item={modal.item} onClose={() => setModal(null)} onSaved={(s) => { putStaff(s); refreshMeta(); setModal(null); notify(modal.item ? "Team member updated." : `${s.name} added to the team.`); }} onError={fail} />}
+
+    {/* In-App Centered Cancel/Delete Request Modal */}
+    {cancelTarget && (
+      <div
+        className="ops-modal-backdrop"
+        style={{ zIndex: 99999 }}
+        onClick={() => !actionLoading && setCancelTarget(null)}
+      >
+        <div
+          className="ops-modal"
+          onClick={(e) => e.stopPropagation()}
+          style={{ maxWidth: "420px", textAlign: "center" }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                <Trash2 size={18} />
+              </div>
+              <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>{isAdmin ? "Delete Request" : "Cancel Request"}</h2>
+            </div>
+            <button type="button" onClick={() => !actionLoading && setCancelTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+              <X size={18} />
+            </button>
+          </div>
+
+          <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+            <p>{isAdmin ? `Are you sure you want to permanently delete maintenance request #${cancelTarget.id}?` : `Are you sure you want to cancel your maintenance request "${cancelTarget.title}"?`}</p>
+            <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+              <strong style={{ color: "#f1f5f9" }}>#{cancelTarget.id} · {cancelTarget.title}</strong>
+              <div style={{ color: "#94a3b8", marginTop: "4px" }}>Flat: {cancelTarget.flat} · {cancelTarget.category}</div>
+            </div>
+          </div>
+
+          <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+            <button
+              type="button"
+              onClick={() => setCancelTarget(null)}
+              disabled={actionLoading}
+              style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={confirmCancelRequest}
+              disabled={actionLoading}
+              style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+            >
+              {actionLoading ? "Processing..." : isAdmin ? "Delete Request" : "Cancel Request"}
+            </button>
+          </footer>
+        </div>
+      </div>
+    )}
+
+    {/* In-App Centered Remove Staff Modal */}
+    {deleteStaffTarget && (
+      <div
+        className="ops-modal-backdrop"
+        style={{ zIndex: 99999 }}
+        onClick={() => !actionLoading && setDeleteStaffTarget(null)}
+      >
+        <div
+          className="ops-modal"
+          onClick={(e) => e.stopPropagation()}
+          style={{ maxWidth: "420px", textAlign: "center" }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                <Trash2 size={18} />
+              </div>
+              <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>Remove Staff Member</h2>
+            </div>
+            <button type="button" onClick={() => !actionLoading && setDeleteStaffTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+              <X size={18} />
+            </button>
+          </div>
+
+          <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+            <p>Are you sure you want to remove <strong>{deleteStaffTarget.name}</strong> from the maintenance team?</p>
+            <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+              <strong style={{ color: "#f1f5f9" }}>{deleteStaffTarget.name}</strong> · {deleteStaffTarget.jobRole}
+              <div style={{ color: "#94a3b8", marginTop: "4px" }}>Category: {deleteStaffTarget.category} · Phone: {deleteStaffTarget.phone}</div>
+            </div>
+          </div>
+
+          <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+            <button
+              type="button"
+              onClick={() => setDeleteStaffTarget(null)}
+              disabled={actionLoading}
+              style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmDeleteStaff}
+              disabled={actionLoading}
+              style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+            >
+              {actionLoading ? "Removing..." : "Remove Staff"}
+            </button>
+          </footer>
+        </div>
+      </div>
+    )}
   </div>;
 }
 

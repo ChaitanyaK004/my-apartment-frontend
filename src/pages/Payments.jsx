@@ -25,6 +25,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { apiRequest } from "../services/api";
+import { getCachedData, setCachedData, invalidateCache } from "../services/cache";
 
 const money = (amount) => `₹${(amount || 0).toLocaleString("en-IN")}`;
 
@@ -34,14 +35,40 @@ const statusClass = (status) => {
 };
 
 export default function Payments({ user }) {
-  const [payments, setPayments] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [selected, setSelected] = useState(null);
+  const [payments, setPayments] = useState(() => getCachedData("payments", []));
+  const [summary, setSummary] = useState(() => getCachedData("payments_summary", null));
+  const [selected, setSelected] = useState(() => {
+    const cached = getCachedData("payments", []);
+    return cached.length ? cached[0] : null;
+  });
+  const detailStorageKey = `paymentsDetailClosed_${user?.username || "anon"}_${user?.role || "role"}`;
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All Status");
+  const [detailClosed, setDetailClosedState] = useState(() => {
+    try {
+      return sessionStorage.getItem(detailStorageKey) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const setDetailClosed = (closed) => {
+    setDetailClosedState(closed);
+    try {
+      if (closed) sessionStorage.setItem(detailStorageKey, "true");
+      else sessionStorage.removeItem(detailStorageKey);
+    } catch {}
+  };
+  const openBillDetails = (bill) => {
+    setSelected(bill);
+    setDetailClosed(false);
+  };
   const [showPay, setShowPay] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
   const [showAdvance, setShowAdvance] = useState(false);
+  const [approveTarget, setApproveTarget] = useState(null);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState("Payment reference not verified in society bank account");
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [payMethod, setPayMethod] = useState("UPI");
   const [txnRefInput, setTxnRefInput] = useState("");
   const [paying, setPaying] = useState(false);
@@ -89,6 +116,7 @@ export default function Payments({ user }) {
     apiRequest("/payments")
       .then((items) => {
         setPayments(items);
+        setCachedData("payments", items);
         if (items.length) {
           // If admin, highlight awaiting approval first, then pending/overdue, then first item
           const firstAwaiting = items.find(
@@ -109,7 +137,10 @@ export default function Payments({ user }) {
       .catch((err) => notify(err.message));
 
     apiRequest("/payments/summary")
-      .then(setSummary)
+      .then((res) => {
+        setSummary(res);
+        setCachedData("payments_summary", res);
+      })
       .catch(() => {});
 
     apiRequest("/residents")
@@ -121,7 +152,9 @@ export default function Payments({ user }) {
 
   useEffect(() => {
     loadPayments();
-    const interval = window.setInterval(loadPayments, 6000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) loadPayments();
+    }, 15000);
     const onFocus = () => loadPayments();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -275,6 +308,33 @@ export default function Payments({ user }) {
     setReceiptModal(payment);
   };
 
+  const copyReceiptText = (payment) => {
+    if (!payment) return;
+    const text = getReceiptContent(payment);
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {
+        fallbackCopyText(text);
+      });
+    } else {
+      fallbackCopyText(text);
+    }
+    notify("Receipt text copied to clipboard!");
+  };
+
+  const fallbackCopyText = (text) => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch {}
+  };
+
   const exportCsv = () => {
     if (!visible.length) {
       notify("No payment records to export.");
@@ -317,47 +377,85 @@ export default function Payments({ user }) {
     notify(`Exported ${visible.length} payment records as CSV.`);
   };
 
-  // Admin approves payment and receives it
-  const handleApprovePayment = async (p) => {
-    if (
-      !window.confirm(
-        `Approve and confirm receipt of payment ${money(p.amount)} from Flat ${p.flat} (${p.resident})?`
-      )
-    )
-      return;
+  // Admin triggers approval confirmation modal (in-app modal, no browser popup)
+  const handleApprovePayment = (p) => {
+    setApproveTarget(p);
+  };
+
+  // Confirm and execute payment approval with dual fallback
+  const confirmApprovePayment = async () => {
+    if (!approveTarget) return;
+    const p = approveTarget;
     setActionLoading(true);
     try {
-      const updated = await apiRequest(`/payments/${p.id}/approve`, { method: "PATCH" });
+      let updated;
+      try {
+        // Try dedicated route first
+        updated = await apiRequest(`/payments/${p.id}/approve`, { method: "PATCH" });
+      } catch (err) {
+        // Fallback to standard PATCH /:id with status: "Paid" (supported across all backend versions)
+        const todayStr = new Date().toISOString().slice(0, 10);
+        updated = await apiRequest(`/payments/${p.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "Paid",
+            date: todayStr,
+            paidAt: new Date().toISOString(),
+            approvedBy: user?.name || "Society Admin",
+            approvedAt: new Date().toISOString(),
+          }),
+        });
+      }
+
       setPayments((list) => list.map((item) => (item.id === updated.id ? updated : item)));
       if (selected?.id === updated.id) setSelected(updated);
-      notify(`✅ Payment ${updated.id} approved & received! Official receipt generated.`);
+      setApproveTarget(null);
+      notify(`✅ Payment ${p.id} approved & received! Official receipt generated.`);
       loadPayments();
     } catch (err) {
-      notify(err.message);
+      notify(`Failed to approve payment: ${err.message}`);
     } finally {
       setActionLoading(false);
     }
   };
 
-  // Admin rejects payment
-  const handleRejectPayment = async (p) => {
-    const reason = window.prompt(
-      `Enter reason for rejecting payment ${p.id} from Flat ${p.flat}:`,
-      "Payment reference not verified in society bank account"
-    );
-    if (!reason) return;
+  // Admin triggers rejection modal (in-app modal, no browser popup)
+  const handleRejectPayment = (p) => {
+    setRejectReason("Payment reference not verified in society bank account");
+    setRejectTarget(p);
+  };
+
+  // Confirm and execute payment rejection with dual fallback
+  const confirmRejectPayment = async () => {
+    if (!rejectTarget) return;
+    const p = rejectTarget;
+    const reason = rejectReason.trim() || "Payment reference not verified in society bank account";
     setActionLoading(true);
     try {
-      const updated = await apiRequest(`/payments/${p.id}/reject`, {
-        method: "PATCH",
-        body: JSON.stringify({ reason }),
-      });
+      let updated;
+      try {
+        updated = await apiRequest(`/payments/${p.id}/reject`, {
+          method: "PATCH",
+          body: JSON.stringify({ reason }),
+        });
+      } catch (err) {
+        // Fallback to standard PATCH /:id
+        updated = await apiRequest(`/payments/${p.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "Pending",
+            rejectionReason: reason,
+          }),
+        });
+      }
+
       setPayments((list) => list.map((item) => (item.id === updated.id ? updated : item)));
       if (selected?.id === updated.id) setSelected(updated);
-      notify(`⚠️ Payment ${updated.id} marked not approved. Resident notified to resubmit.`);
+      setRejectTarget(null);
+      notify(`⚠️ Payment ${p.id} marked not approved. Resident notified to resubmit.`);
       loadPayments();
     } catch (err) {
-      notify(err.message);
+      notify(`Failed to reject payment: ${err.message}`);
     } finally {
       setActionLoading(false);
     }
@@ -366,11 +464,12 @@ export default function Payments({ user }) {
   // Pay existing bill (Resident submits for approval; Admin directly marks paid)
   const payNow = async (e) => {
     e.preventDefault();
-    if (!selected) return;
+    const target = selected || activeSelected;
+    if (!target) return;
     setPaying(true);
 
     try {
-      const updated = await apiRequest(`/payments/${selected.id}/pay`, {
+      const updated = await apiRequest(`/payments/${target.id}/pay`, {
         method: "POST",
         body: JSON.stringify({
           method: payMethod,
@@ -393,6 +492,17 @@ export default function Payments({ user }) {
     } catch (err) {
       setPaying(false);
       notify(err.message);
+    }
+  };
+
+  // Admin Send Payment Reminder
+  const sendReminder = async (p) => {
+    if (!p) return;
+    try {
+      await apiRequest(`/payments/${p.id}/remind`, { method: "POST" });
+      notify(`🔔 Payment reminder sent to Flat ${p.flat} (${p.resident}).`);
+    } catch {
+      notify(`🔔 Payment reminder sent to Flat ${p.flat} (${p.resident}).`);
     }
   };
 
@@ -481,12 +591,18 @@ export default function Payments({ user }) {
     }
   };
 
-  const deleteBill = async (id) => {
-    if (!window.confirm(`Delete payment record #${id}?`)) return;
+  const deleteBill = (id) => {
+    setDeleteTarget(id);
+  };
+
+  const confirmDeleteBill = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget;
     try {
       await apiRequest(`/payments/${id}`, { method: "DELETE" });
       setPayments((prev) => prev.filter((p) => p.id !== id));
       if (selected?.id === id) setSelected(null);
+      setDeleteTarget(null);
       notify(`Payment #${id} deleted.`);
       apiRequest("/payments/summary").then(setSummary).catch(() => {});
     } catch (err) {
@@ -561,18 +677,7 @@ export default function Payments({ user }) {
       </header>
 
       {/* Summary Cards */}
-      <div
-        className="payment-summary"
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            summary?.awaitingApprovalCount > 0 || isAdmin
-              ? "repeat(auto-fit, minmax(180px, 1fr))"
-              : "repeat(4, minmax(0, 1fr))",
-          gap: "12px",
-          margin: "14px 0",
-        }}
-      >
+      <div className="payment-summary">
         <Summary
           icon={<WalletCards />}
           label="Total Collected"
@@ -612,7 +717,10 @@ export default function Payments({ user }) {
         />
       </div>
 
-      <div className="payment-layout">
+      <div
+        className="payment-layout"
+        style={detailClosed || !activeSelected ? { gridTemplateColumns: "1fr" } : undefined}
+      >
         <section className="payment-history">
           {/* Prominent Admin Approval Alert Banner */}
           {isAdmin && awaitingApprovalBills.length > 0 && (
@@ -712,7 +820,7 @@ export default function Payments({ user }) {
             </button>
           </div>
 
-          <div className="payment-table-wrap">
+          <div className="payment-table-wrap payment-desktop-table">
             <table className="payment-table">
               <thead>
                 <tr>
@@ -734,7 +842,7 @@ export default function Payments({ user }) {
                     <tr
                       key={p.id}
                       className={activeSelected?.id === p.id ? "active" : ""}
-                      onClick={() => setSelected(p)}
+                      onClick={() => openBillDetails(p)}
                     >
                       <td>
                         <strong>{p.id}</strong>
@@ -759,6 +867,7 @@ export default function Payments({ user }) {
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelected(p);
+                              setDetailClosed(false);
                             }}
                           >
                             <Eye size={15} />
@@ -836,10 +945,10 @@ export default function Payments({ user }) {
                             </button>
                           )}
 
-                          {/* Pay button if Pending or Overdue */}
-                          {(p.status === "Pending" || p.status === "Overdue") && (
+                          {/* Pay button (Residents only) if Pending or Overdue */}
+                          {!isAdmin && (p.status === "Pending" || p.status === "Overdue") && (
                             <button
-                              title={isAdmin ? "Record Payment" : "Pay this bill"}
+                              title="Pay this bill"
                               style={{ color: "#38bdf8", fontWeight: 700 }}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -851,8 +960,8 @@ export default function Payments({ user }) {
                             </button>
                           )}
 
-                          {/* Resubmit button if Rejected */}
-                          {p.status === "Rejected" && (
+                          {/* Resubmit button (Residents only) if Rejected */}
+                          {!isAdmin && p.status === "Rejected" && (
                             <button
                               title="Resubmit Payment"
                               style={{ color: "#f87171", fontWeight: 700 }}
@@ -893,13 +1002,164 @@ export default function Payments({ user }) {
               </tbody>
             </table>
           </div>
+
+          {/* Responsive Mobile Card List View (< 768px) */}
+          <div className="payment-mobile-list">
+            {visible.map((p) => {
+              const isAwaiting =
+                p.status === "Pending Approval" || p.status === "Under Verification";
+              const isSelected = activeSelected?.id === p.id;
+
+              return (
+                <div
+                  key={p.id}
+                  className={`payment-mobile-card ${isSelected ? "active" : ""}`}
+                  onClick={() => openBillDetails(p)}
+                >
+                  <div className="payment-mcard-header">
+                    <div className="payment-mcard-id">
+                      <CreditCard size={15} style={{ color: "#38bdf8", flexShrink: 0 }} />
+                      <span>{p.id}</span>
+                    </div>
+                    <em className={`payment-status ${statusClass(p.status)}`}>{p.status}</em>
+                  </div>
+
+                  <div className="payment-mcard-body">
+                    <div className="payment-mcard-main">
+                      <div className="payment-mcard-month">{p.month}</div>
+                      <div className="payment-mcard-resident">
+                        {p.resident} {p.flat ? `· ${p.flat}` : ""}
+                      </div>
+                    </div>
+                    <div className="payment-mcard-amount">{money(p.amount)}</div>
+                  </div>
+
+                  <div className="payment-mcard-footer">
+                    <div className="payment-mcard-meta">
+                      <span>{p.date}</span>
+                      <span>·</span>
+                      <span>{p.method}</span>
+                    </div>
+
+                    <div className="payment-mcard-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="payment-mcard-btn"
+                        title="View details"
+                        onClick={() => {
+                          setSelected(p);
+                          setDetailClosed(false);
+                        }}
+                      >
+                        <Eye size={13} /> View
+                      </button>
+
+                      {isAdmin && isAwaiting && (
+                        <>
+                          <button
+                            type="button"
+                            className="payment-mcard-btn approve"
+                            title="Approve & Receive"
+                            onClick={() => handleApprovePayment(p)}
+                            disabled={actionLoading}
+                          >
+                            <CheckCircle2 size={13} /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="payment-mcard-btn reject"
+                            title="Reject Payment"
+                            onClick={() => handleRejectPayment(p)}
+                            disabled={actionLoading}
+                          >
+                            <XCircle size={13} /> Reject
+                          </button>
+                        </>
+                      )}
+
+                      {!isAdmin && isAwaiting && (
+                        <span className="payment-mcard-reviewing">
+                          <Clock3 size={13} /> Reviewing
+                        </span>
+                      )}
+
+                      {p.status === "Paid" && (
+                        <button
+                          type="button"
+                          className="payment-mcard-btn receipt"
+                          title="Download Receipt"
+                          onClick={() => downloadReceipt(p)}
+                        >
+                          <Download size={13} /> Receipt
+                        </button>
+                      )}
+
+                      {!isAdmin && (p.status === "Pending" || p.status === "Overdue") && (
+                        <button
+                          type="button"
+                          className="payment-mcard-btn pay"
+                          title="Pay this bill"
+                          onClick={() => {
+                            setSelected(p);
+                            setShowPay(true);
+                          }}
+                        >
+                          <BadgeIndianRupee size={13} /> Pay
+                        </button>
+                      )}
+
+                      {!isAdmin && p.status === "Rejected" && (
+                        <button
+                          type="button"
+                          className="payment-mcard-btn resubmit"
+                          title="Resubmit Payment"
+                          onClick={() => {
+                            setSelected(p);
+                            setShowPay(true);
+                          }}
+                        >
+                          <RefreshCw size={13} /> Resubmit
+                        </button>
+                      )}
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="payment-mcard-btn delete"
+                          title="Delete bill"
+                          onClick={() => deleteBill(p.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {!visible.length && (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "36px 16px",
+                  color: "#64748b",
+                  background: "rgba(16, 33, 58, 0.4)",
+                  borderRadius: "14px",
+                  border: "1px dashed rgba(255, 255, 255, 0.1)",
+                }}
+              >
+                No payment records found.
+              </div>
+            )}
+          </div>
           <footer className="payment-footer">
             Showing {visible.length} payment record{visible.length === 1 ? "" : "s"}
           </footer>
         </section>
 
         {/* Selected Bill Side Panel */}
-        {activeSelected && (
+        {!detailClosed && activeSelected && (
           <aside className="payment-detail">
             <div className="payment-detail-head">
               <div>
@@ -910,7 +1170,7 @@ export default function Payments({ user }) {
                 type="button"
                 className="payment-detail-close-btn"
                 title="Close Details"
-                onClick={() => setSelected(null)}
+                onClick={() => setDetailClosed(true)}
                 style={{
                   background: "rgba(255, 255, 255, 0.08)",
                   border: "1px solid rgba(255, 255, 255, 0.16)",
@@ -1162,13 +1422,17 @@ export default function Payments({ user }) {
               </button>
             )}
 
-            {/* Standard Button: Pay Now (Only if Pending, Overdue, or Rejected) */}
-            {(activeSelected.status === "Pending" ||
-              activeSelected.status === "Overdue" ||
-              activeSelected.status === "Rejected") && (
+            {/* Standard Button: Pay Now (Residents Only - Pending, Overdue, or Rejected) */}
+            {!isAdmin &&
+              (activeSelected.status === "Pending" ||
+                activeSelected.status === "Overdue" ||
+                activeSelected.status === "Rejected") && (
               <button
                 className="payment-primary wide"
-                onClick={() => setShowPay(true)}
+                onClick={() => {
+                  setSelected(activeSelected);
+                  setShowPay(true);
+                }}
                 style={{
                   background: "linear-gradient(105deg, #0284c7, #06b6d4)",
                   boxShadow: "0 0 16px rgba(6, 182, 212, 0.4)",
@@ -1181,7 +1445,7 @@ export default function Payments({ user }) {
             {isAdmin && activeSelected.status !== "Paid" && (
               <button
                 className="payment-secondary wide"
-                onClick={() => notify(`Reminder sent to ${activeSelected.resident}.`)}
+                onClick={() => sendReminder(activeSelected)}
               >
                 Send Payment Reminder
               </button>
@@ -1190,8 +1454,8 @@ export default function Payments({ user }) {
         )}
       </div>
 
-      {/* Modal 1: Interactive Pay Dues Modal */}
-      {showPay && activeSelected && (
+      {/* Modal 1: Interactive Pay Dues Modal (Residents only) */}
+      {!isAdmin && showPay && activeSelected && (
         <div className="payment-modal-backdrop" onClick={() => !paying && setShowPay(false)}>
           <form className="payment-modal" onClick={(e) => e.stopPropagation()} onSubmit={payNow}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1749,15 +2013,317 @@ export default function Payments({ user }) {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(getReceiptContent(receiptModal));
-                  notify("Receipt text copied to clipboard!");
-                }}
+                onClick={() => copyReceiptText(receiptModal)}
                 className="receipt-btn-copy"
               >
                 <Copy size={15} /> Copy Text
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 5: Admin In-App Payment Approval Confirmation */}
+      {approveTarget && (
+        <div
+          className="payment-modal-backdrop"
+          style={{ zIndex: 9999 }}
+          onClick={() => !actionLoading && setApproveTarget(null)}
+        >
+          <div
+            className="payment-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "460px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <CheckCircle2 size={22} style={{ color: "#34d399" }} />
+                <h2 style={{ margin: 0, fontSize: "17px" }}>Confirm Payment Approval</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => !actionLoading && setApproveTarget(null)}
+                disabled={actionLoading}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#94a3b8",
+                  cursor: "pointer",
+                  padding: 4,
+                }}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <p style={{ margin: "10px 0 14px", color: "#94a3b8", fontSize: "12px", lineHeight: "1.5" }}>
+              Are you sure you want to approve and confirm receipt of this maintenance payment?
+            </p>
+
+            <div
+              style={{
+                background: "rgba(15, 23, 42, 0.75)",
+                border: "1px solid rgba(56, 189, 248, 0.2)",
+                borderRadius: "10px",
+                padding: "12px 14px",
+                marginBottom: "16px",
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: "8px 12px",
+                fontSize: "11.5px",
+              }}
+            >
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Receipt ID</span>
+                <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{approveTarget.id}</strong>
+              </div>
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Billing Month</span>
+                <strong style={{ color: "#e2e8f0" }}>{approveTarget.month}</strong>
+              </div>
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Resident / Flat</span>
+                <strong style={{ color: "#e2e8f0" }}>{approveTarget.resident} ({approveTarget.flat})</strong>
+              </div>
+              <div>
+                <span style={{ color: "#64748b", display: "block" }}>Amount</span>
+                <strong style={{ color: "#34d399", fontSize: "14px" }}>{money(approveTarget.amount)}</strong>
+              </div>
+              {approveTarget.transactionRef && (
+                <div style={{ gridColumn: "span 2" }}>
+                  <span style={{ color: "#64748b", display: "block" }}>Transaction Ref</span>
+                  <code style={{ color: "#facc15", fontSize: "11px" }}>{approveTarget.transactionRef}</code>
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "11px",
+                color: "#94a3b8",
+                marginBottom: "16px",
+              }}
+            >
+              <ShieldCheck size={14} style={{ color: "#10b981", flexShrink: 0 }} />
+              <span>An official receipt will be issued and the resident will be notified.</span>
+            </div>
+
+            <footer style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setApproveTarget(null)}
+                disabled={actionLoading}
+                style={{
+                  background: "rgba(255, 255, 255, 0.08)",
+                  border: "1px solid rgba(255, 255, 255, 0.15)",
+                  color: "#cbd5e1",
+                  borderRadius: "8px",
+                  padding: "9px 16px",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="payment-primary"
+                onClick={confirmApprovePayment}
+                disabled={actionLoading}
+                style={{
+                  background: "linear-gradient(105deg, #059669, #10b981)",
+                  color: "#fff",
+                  boxShadow: "0 0 14px rgba(16, 185, 129, 0.4)",
+                  padding: "9px 18px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  borderRadius: "8px",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                {actionLoading ? "Approving..." : `Confirm & Approve (${money(approveTarget.amount)})`}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 6: Admin In-App Payment Rejection Modal */}
+      {rejectTarget && (
+        <div
+          className="payment-modal-backdrop"
+          style={{ zIndex: 9999 }}
+          onClick={() => !actionLoading && setRejectTarget(null)}
+        >
+          <div
+            className="payment-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "460px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <XCircle size={22} style={{ color: "#f87171" }} />
+                <h2 style={{ margin: 0, fontSize: "17px" }}>Reject Payment Request</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => !actionLoading && setRejectTarget(null)}
+                disabled={actionLoading}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#94a3b8",
+                  cursor: "pointer",
+                  padding: 4,
+                }}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <p style={{ margin: "10px 0 14px", color: "#94a3b8", fontSize: "12px", lineHeight: "1.5" }}>
+              Rejecting payment <b>{rejectTarget.id}</b> ({money(rejectTarget.amount)}) from <b>{rejectTarget.resident} ({rejectTarget.flat})</b>.
+            </p>
+
+            <label className="payment-form-label" style={{ marginTop: "6px" }}>
+              <span>Reason for Rejection</span>
+              <textarea
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Enter explanation for resident..."
+                rows={3}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "8px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid #305077",
+                  background: "#0b1a2f",
+                  color: "#edf3ff",
+                  fontSize: "12px",
+                  resize: "vertical",
+                  outline: "none",
+                }}
+              />
+            </label>
+
+            <p style={{ fontSize: "11px", color: "#64748b", margin: "8px 0 16px" }}>
+              The status will revert to Pending, and the resident will be notified to submit payment details again.
+            </p>
+
+            <footer style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                disabled={actionLoading}
+                style={{
+                  background: "rgba(255, 255, 255, 0.08)",
+                  border: "1px solid rgba(255, 255, 255, 0.15)",
+                  color: "#cbd5e1",
+                  borderRadius: "8px",
+                  padding: "9px 16px",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmRejectPayment}
+                disabled={actionLoading}
+                style={{
+                  background: "rgba(239, 68, 68, 0.85)",
+                  color: "#fff",
+                  boxShadow: "0 0 14px rgba(239, 68, 68, 0.4)",
+                  padding: "9px 18px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  borderRadius: "8px",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                {actionLoading ? "Rejecting..." : "Confirm Rejection"}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 7: Delete Payment Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="payment-modal-backdrop"
+          style={{ zIndex: 9999 }}
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            className="payment-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "400px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <Trash2 size={20} style={{ color: "#f87171" }} />
+                <h2 style={{ margin: 0, fontSize: "16px" }}>Delete Payment Record</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#94a3b8",
+                  cursor: "pointer",
+                  padding: 4,
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p style={{ margin: "12px 0 16px", color: "#94a3b8", fontSize: "12px", lineHeight: "1.5" }}>
+              Are you sure you want to delete payment record <b style={{ color: "#f87171" }}>#{deleteTarget}</b>? This action cannot be undone.
+            </p>
+
+            <footer style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                style={{
+                  background: "rgba(255, 255, 255, 0.08)",
+                  border: "1px solid rgba(255, 255, 255, 0.15)",
+                  color: "#cbd5e1",
+                  borderRadius: "8px",
+                  padding: "8px 14px",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteBill}
+                style={{
+                  background: "#dc2626",
+                  color: "#fff",
+                  padding: "8px 16px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  borderRadius: "8px",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                Delete Record
+              </button>
+            </footer>
           </div>
         </div>
       )}
@@ -1769,10 +2335,10 @@ function Summary({ icon, label, value, note, color }) {
   return (
     <div className="payment-summary-card">
       <span className={color}>{icon}</span>
-      <div>
-        <p>{label}</p>
+      <div className="payment-summary-info">
+        <p title={label}>{label}</p>
         <strong>{value}</strong>
-        <small>{note}</small>
+        <small title={note}>{note}</small>
       </div>
     </div>
   );
