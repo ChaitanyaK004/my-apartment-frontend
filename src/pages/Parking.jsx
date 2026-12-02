@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Car, CheckCircle2, CircleParking, Clock3, MapPin, Plus, Search, ShieldCheck, Ticket, X } from "lucide-react";
 import { apiRequest } from "../services/api";
 import { getCachedData, setCachedData } from "../services/cache";
+import { formatVehicleNumber, isValidVehicleNumber } from "../utils/validation";
 import "./ManagementPages.css";
 
 const slots = ["A-01", "A-02", "A-03", "A-04", "A-05", "A-06", "B-11", "B-12", "B-13", "B-14", "B-15", "B-16"];
@@ -11,47 +12,6 @@ const fmt = (d) => {
   if (isNaN(dt.getTime())) return "";
   return dt.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 };
-
-export function formatVehicleNumber(input) {
-  if (!input) return "";
-  let val = String(input).toUpperCase().replace(/[^A-Z0-9]/g, "");
-  let p1 = "";
-  for (let ch of val) {
-    if (/[A-Z]/.test(ch) && p1.length < 2) p1 += ch;
-    else if (p1.length === 2) break;
-  }
-  let formatted = p1;
-  val = val.slice(p1.length);
-
-  if (p1.length === 2 && val.length > 0) {
-    let p2 = "";
-    for (let ch of val) {
-      if (/[0-9]/.test(ch) && p2.length < 2) p2 += ch;
-      else if (p2.length === 2) break;
-    }
-    if (p2) formatted += " " + p2;
-    val = val.slice(p2.length);
-
-    if (p2.length === 2 && val.length > 0) {
-      let p3 = "";
-      for (let ch of val) {
-        if (/[A-Z]/.test(ch) && p3.length < 2) p3 += ch;
-        else if (/[0-9]/.test(ch) || p3.length === 2) break;
-      }
-      if (p3) formatted += " " + p3;
-      val = val.slice(p3.length);
-
-      if (p3.length > 0 && val.length > 0) {
-        let p4 = "";
-        for (let ch of val) {
-          if (/[0-9]/.test(ch) && p4.length < 4) p4 += ch;
-        }
-        if (p4) formatted += " " + p4;
-      }
-    }
-  }
-  return formatted;
-}
 
 export default function Parking({ user }) {
   const currentUser = user || (() => {
@@ -196,8 +156,8 @@ export default function Parking({ user }) {
   const save = async (event) => {
     event.preventDefault();
     const d = new FormData(event.currentTarget);
-    const cleanVehicle = (vehicleNumber || d.get("vehicleNumber") || "").trim().toUpperCase();
-    if (!/^[A-Z]{2}\s[0-9]{2}\s[A-Z]{1,2}\s[0-9]{1,4}$/.test(cleanVehicle)) {
+    const cleanVehicle = formatVehicleNumber(vehicleNumber || d.get("vehicleNumber") || "").trim().toUpperCase();
+    if (!isValidVehicleNumber(cleanVehicle)) {
       toast("Please enter a valid vehicle number (e.g. MH 01 AB 1000)");
       return;
     }

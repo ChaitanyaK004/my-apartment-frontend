@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
 import { getCachedData, setCachedData } from "../services/cache";
+import { formatPhone10, formatVehicleNumber, isValidPhone10, isValidVehicleNumber } from "../utils/validation";
 import {
   BadgeCheck,
   CalendarDays,
@@ -31,6 +32,8 @@ function Visitors({ user }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All Status");
   const [showForm, setShowForm] = useState(false);
+  const [vehicleInput, setVehicleInput] = useState("");
+  const [formError, setFormError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [detailClosed, setDetailClosed] = useState(false);
@@ -201,15 +204,44 @@ function Visitors({ user }) {
     }
   };
 
+  const openAddVisitorModal = () => {
+    setFormError("");
+    setVehicleInput("");
+    setShowForm(true);
+  };
+
+  const closeAddVisitorModal = () => {
+    setFormError("");
+    setVehicleInput("");
+    setShowForm(false);
+  };
+
   const addVisitor = async (event) => {
     event.preventDefault();
+    setFormError("");
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") || "").trim();
     const purpose = String(form.get("purpose") || "Personal Visit").trim();
     const flat = String(isResident ? user?.flat || "" : form.get("flat") || "").trim().toUpperCase();
-    const phone = String(form.get("phone") || "").trim();
+    const rawPhone = String(form.get("phone") || "").trim();
+    const rawVehicle = String(vehicleInput || form.get("vehicle") || "").trim();
+
+    if (!isValidPhone10(rawPhone)) {
+      const msg = "Please enter a valid 10-digit phone number (e.g. 9876543210).";
+      setFormError(msg);
+      notify(msg);
+      return;
+    }
+    if (!isValidVehicleNumber(rawVehicle, { optional: true })) {
+      const msg = "Invalid car number. Enter a valid format like MH01AB1234 or leave it blank.";
+      setFormError(msg);
+      notify(msg);
+      return;
+    }
+
+    const phone = formatPhone10(rawPhone);
+    const vehicle = rawVehicle && rawVehicle !== "-" ? formatVehicleNumber(rawVehicle) : "-";
     const resident = String(isResident ? user?.name || "" : form.get("resident") || "").trim() || "Resident";
-    const vehicle = String(form.get("vehicle") || "").trim();
     const rawVisitTime = form.get("visitTime");
     const visitDate = rawVisitTime ? new Date(rawVisitTime) : new Date();
     const visitTimeIso = Number.isNaN(visitDate.getTime()) ? new Date().toISOString() : visitDate.toISOString();
@@ -222,7 +254,7 @@ function Visitors({ user }) {
       flat,
       phone,
       resident,
-      vehicle: vehicle || "-",
+      vehicle,
       visitTime: visitTimeIso,
       time: new Date(visitTimeIso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }),
       status: "Approved",
@@ -236,7 +268,7 @@ function Visitors({ user }) {
     });
     setSelected(optimisticItem);
     setDetailClosed(false);
-    setShowForm(false);
+    closeAddVisitorModal();
     notify("Visitor approved and added to the register.");
 
     try {
@@ -248,7 +280,7 @@ function Visitors({ user }) {
           flat,
           phone,
           resident: isResident ? user?.name : form.get("resident"),
-          vehicle,
+          vehicle: vehicle === "-" ? "" : vehicle,
           visitTime: rawVisitTime ? visitTimeIso : undefined,
         }),
       });
@@ -290,7 +322,7 @@ function Visitors({ user }) {
           <h1>Visitor Management</h1>
           <p>Manage visitor approvals, entries and check-outs</p>
         </div>
-        <button className="visitor-primary" onClick={() => setShowForm(true)}>
+        <button className="visitor-primary" onClick={openAddVisitorModal}>
           <Plus size={17} /> Add Visitor
         </button>
       </header>
@@ -632,18 +664,35 @@ function Visitors({ user }) {
       </div>
 
       {showForm && (
-        <div className="visitor-modal-backdrop" onClick={() => setShowForm(false)}>
+        <div className="visitor-modal-backdrop" onClick={closeAddVisitorModal}>
           <form className="visitor-modal" onClick={(e) => e.stopPropagation()} onSubmit={addVisitor}>
             <div>
               <h2>{isResident ? "Pre-Approve Guest" : "Add Visitor"}</h2>
-              <button type="button" onClick={() => setShowForm(false)}>
+              <button type="button" onClick={closeAddVisitorModal}>
                 <X size={19} />
               </button>
             </div>
 
+            {formError && (
+              <div
+                role="alert"
+                style={{
+                  background: "rgba(239, 68, 68, 0.14)",
+                  border: "1px solid rgba(239, 68, 68, 0.45)",
+                  color: "#fca5a5",
+                  borderRadius: "8px",
+                  padding: "8px 11px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                }}
+              >
+                {formError}
+              </div>
+            )}
+
             <label>
               Visitor name
-              <input name="name" required placeholder="e.g. Suresh Nair" />
+              <input name="name" required placeholder="e.g. Suresh Nair" onChange={() => setFormError("")} />
             </label>
 
             <div className="visitor-form-grid">
@@ -663,14 +712,22 @@ function Visitors({ user }) {
                   defaultValue={isResident ? user?.flat : ""}
                   readOnly={isResident}
                   placeholder="e.g. A-1203"
+                  onChange={() => setFormError("")}
                   style={isResident ? { opacity: 0.8, cursor: "not-allowed" } : {}}
                 />
               </label>
             </div>
 
             <label>
-              Mobile number
-              <input name="phone" required placeholder="+91 98765 43210" />
+              Mobile number (10 digits)
+              <input
+                name="phone"
+                type="tel"
+                inputMode="tel"
+                required
+                placeholder="e.g. 9876543210"
+                onChange={() => setFormError("")}
+              />
             </label>
 
             <label>
@@ -686,8 +743,18 @@ function Visitors({ user }) {
 
             <div className="visitor-form-grid">
               <label>
-                Vehicle number
-                <input name="vehicle" placeholder="MH 09 AB 1234" />
+                Car / Vehicle number (optional)
+                <input
+                  name="vehicle"
+                  value={vehicleInput}
+                  onChange={(e) => {
+                    setFormError("");
+                    setVehicleInput(formatVehicleNumber(e.target.value));
+                  }}
+                  placeholder="Optional · MH01AB1234"
+                  maxLength={13}
+                  style={{ textTransform: "uppercase", fontFamily: "monospace", letterSpacing: "0.5px" }}
+                />
               </label>
               <label>
                 Visit time
@@ -696,7 +763,7 @@ function Visitors({ user }) {
             </div>
 
             <footer>
-              <button type="button" onClick={() => setShowForm(false)}>
+              <button type="button" onClick={closeAddVisitorModal}>
                 Cancel
               </button>
               <button className="visitor-primary">

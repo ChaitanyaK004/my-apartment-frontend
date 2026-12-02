@@ -11,6 +11,7 @@ import { Avatar, Badge, Empty, Field, SearchBox, Select, Stat, Tabs, Toast } fro
 import { ROLES } from "../config/access";
 import { useNotifications } from "../context/notifications";
 import { broadcastEmergencySos, resolveSocietyEmergency } from "../utils/emergencySync";
+import { formatPhone10, formatVehicleNumber, isValidPhone10, isValidVehicleNumber } from "../utils/validation";
 import "./ManagementPages.css";
 
 const SHIFTS = ["Morning", "Evening", "Night", "General"];
@@ -919,10 +920,22 @@ function StaffForm({ item, onClose, onSaved, onError }) {
 
 function VisitorForm({ item, isResident, onClose, onSaved, onError }) {
   const [busy, run] = useSubmit(onError);
+  const [vehicle, setVehicle] = useState(() => (item?.vehicle && item.vehicle !== "-" ? formatVehicleNumber(item.vehicle) : ""));
   const submit = (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.currentTarget));
-    const body = { name: d.name, phone: d.phone, purpose: d.purpose, vehicle: d.vehicle, visitTime: d.visitTime ? new Date(d.visitTime).toISOString() : undefined };
+    const rawPhone = String(d.phone || "").trim();
+    const rawVehicle = String(vehicle || d.vehicle || "").trim();
+    if (!isValidPhone10(rawPhone)) {
+      onError(new Error("Please enter a valid 10-digit phone number (e.g. 9876543210)."));
+      return;
+    }
+    if (!isValidVehicleNumber(rawVehicle, { optional: true })) {
+      onError(new Error("Invalid car number. Enter a valid format like MH01AB1234 or leave blank."));
+      return;
+    }
+    const cleanVehicle = rawVehicle && rawVehicle !== "-" ? formatVehicleNumber(rawVehicle) : "";
+    const body = { name: d.name, phone: formatPhone10(rawPhone), purpose: d.purpose, vehicle: cleanVehicle, visitTime: d.visitTime ? new Date(d.visitTime).toISOString() : undefined };
     if (!isResident) Object.assign(body, { flat: d.flat, resident: d.resident });
     if (!item && !isResident) body.status = d.entry;
     run(async () => onSaved(await apiRequest(item ? `/visitors/${item.id}` : "/visitors", { method: item ? "PATCH" : "POST", body: JSON.stringify(body) })));
@@ -931,9 +944,9 @@ function VisitorForm({ item, isResident, onClose, onSaved, onError }) {
     <form className="ops-form" onSubmit={submit}>
       <div className="ops-grid">
         <Field label="Visitor name *"><input name="name" required defaultValue={item?.name} /></Field>
-        <Field label="Contact number"><input name="phone" defaultValue={item?.phone} placeholder="+91 ..." pattern="[+0-9 \(\)\-]{7,20}" title="Digits, spaces, + ( ) - only" /></Field>
+        <Field label="Contact number *"><input name="phone" type="tel" inputMode="tel" required defaultValue={item?.phone} placeholder="10-digit number (e.g. 9876543210)" /></Field>
         <Field label="Purpose"><select name="purpose" defaultValue={item?.purpose || "Personal Visit"}>{PURPOSES.map((p) => <option key={p}>{p}</option>)}</select></Field>
-        <Field label="Vehicle number"><input name="vehicle" defaultValue={item?.vehicle === "-" ? "" : item?.vehicle} placeholder="optional" /></Field>
+        <Field label="Vehicle number (optional)"><input name="vehicle" value={vehicle} onChange={(e) => setVehicle(formatVehicleNumber(e.target.value))} maxLength={13} placeholder="Optional · MH01AB1234" /></Field>
         {!isResident && <><Field label="Flat number *"><input name="flat" required defaultValue={item?.flat} placeholder="e.g. A-1203" /></Field><Field label="Resident name" hint="Leave blank to look it up from the flat"><input name="resident" defaultValue={item?.resident === "Not specified" ? "" : item?.resident} /></Field></>}
         <Field label={isResident ? "Expected arrival" : "Visit time"}><input name="visitTime" type="datetime-local" defaultValue={localInputValue(item?.visitTime || new Date())} /></Field>
         {!item && !isResident && <Field label="Entry approval"><select name="entry" defaultValue="Pending"><option value="Pending">Ask resident to approve</option><option value="Approved">Already approved</option><option value="Checked In">Approved – check in now</option></select></Field>}
