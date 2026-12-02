@@ -181,6 +181,7 @@ export default function Facilities({ user }) {
   const [toTime, setToTime] = useState("01:00 PM");
   const [selectedPresetSlot, setSelectedPresetSlot] = useState("");
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
@@ -267,7 +268,7 @@ export default function Facilities({ user }) {
   };
 
   const loadBookings = () => {
-    apiRequest("/facilities/bookings")
+    apiRequest("/facilities/bookings", { noCache: true })
       .then((data) => {
         if (!Array.isArray(data)) return;
         try {
@@ -371,7 +372,11 @@ export default function Facilities({ user }) {
         }),
       });
 
-      setBookings((prev) => [doc, ...prev]);
+      setBookings((prev) => {
+        const next = [doc, ...prev];
+        setCachedData("facilities_bookings", next);
+        return next;
+      });
       setShowBooking(false);
 
       if (doc.status === "Pending") {
@@ -407,13 +412,45 @@ export default function Facilities({ user }) {
         method: "PATCH",
       });
 
-      setBookings((prev) =>
-        prev.map((b) => (b.id === booking.id ? { ...b, status: "Cancelled" } : b))
-      );
+      setBookings((prev) => {
+        const next = prev.map((b) => (b.id === booking.id ? { ...b, status: "Cancelled" } : b));
+        setCachedData("facilities_bookings", next);
+        return next;
+      });
       notify(`Booking #${booking.id} cancelled successfully.`);
       setCancelTarget(null);
     } catch (err) {
       notify(err.message || "Failed to cancel booking");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Permanently Delete Booking (Admin for any, Resident for own flat)
+  const handleDeleteBooking = (booking) => {
+    setDeleteTarget(booking);
+  };
+
+  const confirmDeleteBooking = async () => {
+    if (!deleteTarget) return;
+    const booking = deleteTarget;
+    const snapshot = bookings;
+    setActionLoading(true);
+    setDeleteTarget(null);
+    setBookings((prev) => {
+      const next = prev.filter((b) => b.id !== booking.id);
+      setCachedData("facilities_bookings", next);
+      return next;
+    });
+    notify(`🗑️ Booking #${booking.id} (${booking.facilityName}) deleted.`);
+
+    try {
+      await apiRequest(`/facilities/bookings/${booking.id}`, { method: "DELETE" });
+    } catch (err) {
+      setBookings(snapshot);
+      setCachedData("facilities_bookings", snapshot);
+      loadBookings();
+      notify(err.message || "Failed to delete booking");
     } finally {
       setActionLoading(false);
     }
@@ -451,13 +488,15 @@ export default function Facilities({ user }) {
         localStorage.setItem("approvedFacilityBookings", JSON.stringify(approvedMap));
       } catch (_) {}
 
-      setBookings((prev) =>
-        prev.map((b) =>
+      setBookings((prev) => {
+        const next = prev.map((b) =>
           b.id === booking.id
             ? { ...b, ...(updated || {}), status: "Confirmed", approvedBy: user?.name || "Society Admin" }
             : b
-        )
-      );
+        );
+        setCachedData("facilities_bookings", next);
+        return next;
+      });
 
       notify(`Booking #${booking.id} (${booking.facilityName} - Flat ${booking.flat}) APPROVED!`);
     } catch (err) {
@@ -496,11 +535,13 @@ export default function Facilities({ user }) {
         }
       }
 
-      setBookings((prev) =>
-        prev.map((b) =>
+      setBookings((prev) => {
+        const next = prev.map((b) =>
           b.id === booking.id ? { ...b, status: "Rejected", rejectionReason: reason } : b
-        )
-      );
+        );
+        setCachedData("facilities_bookings", next);
+        return next;
+      });
       notify(`Booking #${booking.id} marked as Rejected.`);
       setRejectTarget(null);
     } catch (err) {
@@ -856,6 +897,7 @@ export default function Facilities({ user }) {
                 const canCancel = (isPending || b.status === "Confirmed") &&
                   !isPast &&
                   (isAdmin || (user?.flat && b.flat === user.flat));
+                const canDelete = isAdmin || (!isGuard && isOwnBooking(b));
 
                 const statusColor =
                   isPending
@@ -1024,6 +1066,31 @@ export default function Facilities({ user }) {
                             gap: "6px",
                             padding: "7px 12px",
                             borderRadius: "8px",
+                            background: "rgba(245, 158, 11, 0.14)",
+                            border: "1px solid rgba(245, 158, 11, 0.38)",
+                            color: "#fbbf24",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <XCircle size={13} /> Cancel Booking
+                        </button>
+                      )}
+
+                      {/* Delete Reservation (Admin for any, Resident for own) */}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          title="Delete reservation record"
+                          onClick={() => handleDeleteBooking(b)}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: "6px",
+                            padding: "7px 12px",
+                            borderRadius: "8px",
                             background: "rgba(239, 68, 68, 0.15)",
                             border: "1px solid rgba(239, 68, 68, 0.4)",
                             color: "#f87171",
@@ -1032,7 +1099,7 @@ export default function Facilities({ user }) {
                             cursor: "pointer",
                           }}
                         >
-                          <Trash2 size={13} /> Cancel Booking
+                          <Trash2 size={13} /> Delete
                         </button>
                       )}
 
@@ -1799,6 +1866,61 @@ export default function Facilities({ user }) {
                 style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
               >
                 {actionLoading ? "Cancelling..." : "Yes, Cancel Booking"}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Centered Delete Booking Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="facility-modal-backdrop"
+          style={{ zIndex: 99999 }}
+          onClick={() => !actionLoading && setDeleteTarget(null)}
+        >
+          <div
+            className="facility-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "420px", textAlign: "center" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "rgba(239, 68, 68, 0.15)", display: "flex", alignItems: "center", justifyContent: "center", color: "#ef4444" }}>
+                  <Trash2 size={18} />
+                </div>
+                <h2 style={{ fontSize: "16px", margin: 0, color: "#f87171" }}>Delete Reservation</h2>
+              </div>
+              <button type="button" onClick={() => !actionLoading && setDeleteTarget(null)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ margin: "20px 0", color: "#cbd5e1", fontSize: "13px", lineHeight: "1.5" }}>
+              <p>Are you sure you want to permanently delete this facility booking record?</p>
+              <div style={{ marginTop: "12px", padding: "12px", background: "rgba(15, 23, 42, 0.6)", borderRadius: "8px", border: "1px solid #1e293b", textAlign: "left", fontSize: "12px" }}>
+                <strong style={{ color: "#f1f5f9" }}>{deleteTarget.facilityName} (#{deleteTarget.id})</strong>
+                <div style={{ color: "#94a3b8", marginTop: "4px" }}>Date: {deleteTarget.date} · Slot: {deleteTarget.slot || `${deleteTarget.fromTime || ""} - ${deleteTarget.toTime || ""}`}</div>
+                <div style={{ color: "#38bdf8", marginTop: "2px" }}>Booked by: {deleteTarget.residentName} (Flat {deleteTarget.flat})</div>
+              </div>
+            </div>
+
+            <footer style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#f1f5f9", cursor: "pointer", fontSize: "13px" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteBooking}
+                disabled={actionLoading}
+                style={{ padding: "8px 16px", borderRadius: "8px", border: "none", background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                {actionLoading ? "Deleting..." : "Yes, Delete"}
               </button>
             </footer>
           </div>
