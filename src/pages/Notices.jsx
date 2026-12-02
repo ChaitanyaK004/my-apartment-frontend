@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
 import { getCachedData, setCachedData } from "../services/cache";
 import { ROLES } from "../config/access";
+import usePersistedDetailClosed from "../utils/usePersistedDetailClosed";
 import {
   BarChart2,
   BellRing,
@@ -166,6 +167,7 @@ function Notices({ user: propUser }) {
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [pollDeadline, setPollDeadline] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  const [detailClosed, setDetailClosed] = usePersistedDetailClosed("notices", user);
   const [confirmDeleteNotice, setConfirmDeleteNotice] = useState(null);
 
   useEffect(() => {
@@ -281,6 +283,7 @@ function Notices({ user: propUser }) {
         return next;
       });
       setSelected(item);
+      setDetailClosed(false);
       setShowForm(false);
       setFormType(isAdmin ? "Notice" : "Suggestion");
       setPollOptions(["", ""]);
@@ -472,13 +475,13 @@ function Notices({ user: propUser }) {
             </span>
             <h2>{notices.find((n) => n.pinned)?.title}</h2>
             <p>{notices.find((n) => n.pinned)?.body}</p>
-            <button onClick={() => setSelected(notices.find((n) => n.pinned))}>Read Full Details →</button>
+            <button onClick={() => { setSelected(notices.find((n) => n.pinned)); setDetailClosed(false); }}>Read Full Details →</button>
           </div>
           <CalendarDays size={58} />
         </section>
       )}
 
-      <div className="notice-layout" style={!selected ? { gridTemplateColumns: "1fr" } : undefined}>
+      <div className="notice-layout" style={detailClosed || !selected ? { gridTemplateColumns: "1fr" } : undefined}>
         <section className="notice-list-card">
           <div className="notice-toolbar">
             <label>
@@ -517,7 +520,10 @@ function Notices({ user: propUser }) {
                 <button
                   key={item.id}
                   className={`notice-item ${selected?.id === item.id ? "active" : ""}`}
-                  onClick={() => setSelected(item)}
+                  onClick={() => {
+                    setSelected(item);
+                    setDetailClosed(false);
+                  }}
                 >
                   <span className={`notice-icon ${isPoll ? "poll" : categoryClass(item.category)}`}>
                     {isPoll ? <Vote size={18} /> : <Megaphone size={18} />}
@@ -544,7 +550,7 @@ function Notices({ user: propUser }) {
           </div>
         </section>
 
-        {selected && (
+        {!detailClosed && selected && (
           <aside className="notice-detail">
             <div className="notice-detail-head">
               <span className={`notice-category ${selected.type === "Poll" ? "poll" : categoryClass(selected.category)}`}>
@@ -577,7 +583,8 @@ function Notices({ user: propUser }) {
                 <button
                   type="button"
                   title="Close Notice Details"
-                  onClick={() => setSelected(null)}
+                  aria-label="Close Notice Details"
+                  onClick={() => setDetailClosed(true)}
                   style={{
                     border: "none",
                     background: "transparent",

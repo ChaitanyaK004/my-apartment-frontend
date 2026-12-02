@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../services/api";
 import { getCachedData, setCachedData } from "../services/cache";
 import { formatPhone10, formatVehicleNumber, isValidPhone10, isValidVehicleNumber } from "../utils/validation";
+import usePersistedDetailClosed from "../utils/usePersistedDetailClosed";
 import {
   BadgeCheck,
   CalendarDays,
@@ -36,7 +37,7 @@ function Visitors({ user }) {
   const [formError, setFormError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const [detailClosed, setDetailClosed] = useState(false);
+  const [detailClosed, setDetailClosed] = usePersistedDetailClosed("visitors", user);
   const [notice, setNotice] = useState("");
 
   const role = (user?.role || "").toLowerCase();
