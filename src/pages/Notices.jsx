@@ -130,7 +130,7 @@ function getPollDeadlineInfo(item, nowMs) {
 function Notices({ user: propUser }) {
   const storedUser = (() => {
     try {
-      return JSON.parse(localStorage.getItem("user") || "{}");
+      return JSON.parse(localStorage.getItem("smartSocietyUser") || localStorage.getItem("user") || "{}");
     } catch {
       return {};
     }
@@ -185,6 +185,14 @@ function Notices({ user: propUser }) {
     setConfirmDeleteNotice(noticeToDelete);
   };
 
+  const canDeleteItem = (item) =>
+    Boolean(
+      item &&
+        (isAdmin ||
+          (item.type === "Suggestion" &&
+            (item.createdBy === user?.name || item.createdBy === user?.username)))
+    );
+
   const executeDeleteNotice = async () => {
     if (!confirmDeleteNotice) return;
     const noticeToDelete = confirmDeleteNotice;
@@ -194,6 +202,10 @@ function Notices({ user: propUser }) {
     try {
       await apiRequest(`/notices/${noticeToDelete.id}`, { method: "DELETE" });
     } catch (err) {
+      if (err?.status === 403) {
+        notify(err.message || "You do not have permission to delete this item.");
+        return;
+      }
       console.warn("Backend notice deletion fallback:", err);
     }
 
@@ -205,13 +217,13 @@ function Notices({ user: propUser }) {
       }
       return remaining;
     });
-    notify(`${isPoll ? "Poll" : "Notice"} deleted successfully.`);
+    notify(`${isPoll ? "Poll" : noticeToDelete.type === "Suggestion" ? "Suggestion" : "Notice"} deleted successfully.`);
   };
 
   useEffect(() => {
-    apiRequest("/notices")
+    apiRequest("/notices", { noCache: true })
       .then((items) => {
-        if (items && items.length) {
+        if (Array.isArray(items)) {
           setNotices(items);
           setCachedData("notices", items);
           setSelected((prev) => {
@@ -219,7 +231,7 @@ function Notices({ user: propUser }) {
               const matched = items.find((it) => it.id === prev.id);
               if (matched) return matched;
             }
-            return items[0];
+            return items[0] || null;
           });
         }
       })
@@ -517,12 +529,21 @@ function Notices({ user: propUser }) {
               const itemDeadline = isPoll ? getPollDeadlineInfo(item, now) : null;
 
               return (
-                <button
+                <div
                   key={item.id}
+                  role="button"
+                  tabIndex={0}
                   className={`notice-item ${selected?.id === item.id ? "active" : ""}`}
                   onClick={() => {
                     setSelected(item);
                     setDetailClosed(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelected(item);
+                      setDetailClosed(false);
+                    }
                   }}
                 >
                   <span className={`notice-icon ${isPoll ? "poll" : categoryClass(item.category)}`}>
@@ -542,8 +563,24 @@ function Notices({ user: propUser }) {
                     </small>
                     <small>{item.date}</small>
                   </span>
-                  {item.pinned && <Pin size={15} className="notice-pin" />}
-                </button>
+                  <span className="notice-item-actions">
+                    {item.pinned && <Pin size={15} className="notice-pin" />}
+                    {canDeleteItem(item) && (
+                      <button
+                        type="button"
+                        className="notice-item-delete"
+                        title={`Delete ${isPoll ? "Poll" : item.type === "Suggestion" ? "Suggestion" : "Notice"}`}
+                        aria-label={`Delete ${item.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteNotice(item);
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </span>
+                </div>
               );
             })}
             {shown.length === 0 && <p className="notice-empty">No notices or polls found.</p>}
@@ -557,27 +594,24 @@ function Notices({ user: propUser }) {
                 {selected.type === "Poll" ? "COMMUNITY POLL" : selected.category.toUpperCase()}
               </span>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                {(isAdmin || (selected.type === "Suggestion" && (selected.createdBy === user?.name || selected.createdBy === user?.username))) && (
+                {canDeleteItem(selected) && (
                   <button
                     type="button"
                     title={`Delete ${selected.type === "Poll" ? "Poll" : "Notice"}`}
                     onClick={() => handleDeleteNotice(selected)}
                     style={{
-                      border: "none",
-                      background: "transparent",
-                      color: "#ef4444",
+                      border: "1px solid rgba(239, 68, 68, 0.38)",
+                      background: "rgba(239, 68, 68, 0.14)",
+                      color: "#f87171",
                       cursor: "pointer",
-                      padding: "4px",
-                      borderRadius: "6px",
+                      padding: "6px",
+                      borderRadius: "7px",
                       display: "inline-flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      transition: "transform 0.15s ease",
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.15)")}
-                    onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
                   >
-                    <Trash2 size={17} />
+                    <Trash2 size={15} />
                   </button>
                 )}
                 <button
@@ -767,7 +801,7 @@ function Notices({ user: propUser }) {
             <button className="notice-secondary full-width" onClick={() => notify("Notice shared with your flat members.")}>
               Share with Family
             </button>
-            {(isAdmin || (selected.type === "Suggestion" && (selected.createdBy === user?.name || selected.createdBy === user?.username))) && (
+            {canDeleteItem(selected) && (
               <button
                 type="button"
                 className="full-width"
@@ -779,25 +813,16 @@ function Notices({ user: propUser }) {
                   gap: "8px",
                   padding: "10px 16px",
                   marginTop: "10px",
-                  background: "#fef2f2",
-                  color: "#dc2626",
-                  border: "1px solid #fecaca",
+                  background: "rgba(239, 68, 68, 0.15)",
+                  color: "#f87171",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
                   borderRadius: "10px",
                   fontWeight: "600",
-                  fontSize: "14px",
+                  fontSize: "13px",
                   cursor: "pointer",
-                  transition: "all 0.15s ease",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "#fee2e2";
-                  e.currentTarget.style.borderColor = "#f87171";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "#fef2f2";
-                  e.currentTarget.style.borderColor = "#fecaca";
                 }}
               >
-                <Trash2 size={16} /> Delete {selected.type === "Poll" ? "Poll" : selected.type === "Suggestion" ? "Suggestion" : "Notice"}
+                <Trash2 size={15} /> Delete {selected.type === "Poll" ? "Poll" : selected.type === "Suggestion" ? "Suggestion" : "Notice"}
               </button>
             )}
           </aside>

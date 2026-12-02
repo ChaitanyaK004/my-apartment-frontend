@@ -2924,12 +2924,15 @@ select option {
 .notice-filter select,
 .resident-controls select { appearance: none; padding: 10px 22px 10px 0; }
 .notice-list { display: grid; gap: 9px; }
-.notice-item { width: 100%; display: flex; align-items: center; gap: 11px; padding: 12px; border: 1px solid #223655; border-radius: 12px; background: rgba(11,17,29,.4); color: #edf3ff; text-align: left; }
+.notice-item { width: 100%; display: flex; align-items: center; gap: 11px; padding: 12px; border: 1px solid #223655; border-radius: 12px; background: rgba(11,17,29,.4); color: #edf3ff; text-align: left; cursor: pointer; }
 .notice-item.active { border-color: #6a47d9; background: rgba(57,38,110,.28); }
 .notice-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 auto; border-radius: 10px; background: #6040d9; }
-.notice-item-copy { display: grid; gap: 4px; flex: 1; }
-.notice-item-copy b { font-size: 12px; }
+.notice-item-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.notice-item-copy b { font-size: 12px; overflow-wrap: break-word; }
 .notice-item-copy small { color: #9babc2; font-size: 10px; }
+.notice-item-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.notice-item-delete { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; border: 1px solid rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.14); color: #f87171; cursor: pointer; padding: 0; }
+.notice-item-delete:hover { background: rgba(239, 68, 68, 0.28); border-color: #ef4444; }
 .notice-pin { color: #c4adff; }
 .notice-detail-head,
 .profile-top,
