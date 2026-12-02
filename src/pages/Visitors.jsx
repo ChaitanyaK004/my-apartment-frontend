@@ -349,7 +349,10 @@ function Visitors({ user }) {
         />
       </div>
 
-      <div className="visitor-layout">
+      <div
+        className="visitor-layout"
+        style={detailClosed || !selected ? { gridTemplateColumns: "1fr" } : undefined}
+      >
         <section className="visitor-register">
           <div className="visitor-toolbar">
             <label>
@@ -395,20 +398,26 @@ function Visitors({ user }) {
                       setDetailClosed(false);
                     }}
                   >
-                    <td>
-                      <b>{v.name}</b>
-                      <small>{v.id}</small>
+                    <td data-label="Visitor">
+                      <span className="visitor-cell-stack">
+                        <b>{v.name}</b>
+                        <small>{v.id}</small>
+                      </span>
                     </td>
-                    <td>{v.purpose}</td>
-                    <td>
-                      <b>{v.resident}</b>
-                      <small>{v.flat}</small>
+                    <td data-label="Purpose">{v.purpose}</td>
+                    <td data-label="Resident / Flat">
+                      <span className="visitor-cell-stack">
+                        <b>{v.resident}</b>
+                        <small>{v.flat}</small>
+                      </span>
                     </td>
-                    <td>{v.time || (v.visitTime ? new Date(v.visitTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "–")}</td>
-                    <td>
+                    <td data-label="Entry Time" className="visitor-time-cell">
+                      {v.time || (v.visitTime ? new Date(v.visitTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "–")}
+                    </td>
+                    <td data-label="Status">
                       <em className={`visitor-status ${styleStatus(v.status)}`}>{v.status}</em>
                     </td>
-                    <td style={{ minWidth: "125px" }}>
+                    <td data-label="Action" style={{ minWidth: "125px" }}>
                       <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
                         <button
                           title="View details"
