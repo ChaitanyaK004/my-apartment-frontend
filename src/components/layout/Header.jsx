@@ -23,6 +23,8 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
   const [showMenu, setShowMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const notificationPopoverRef = useRef(null);
+  const notificationButtonRef = useRef(null);
+  const profileMenuRef = useRef(null);
   const navigate = useNavigate();
   // Real notifications from the backend (see context/NotificationsProvider.jsx)
   const { items, unread: unreadNotifications, markRead, markAllRead, loading, error, toast, dismissToast, triggerSos } = useNotifications();
@@ -40,13 +42,34 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
   };
 
   useEffect(() => {
-    if (!showNotifications) return undefined;
-    const closeOnOutsideClick = event => {
-      if (!notificationPopoverRef.current?.contains(event.target)) setShowNotifications(false);
+    if (!showNotifications && !showMenu) return undefined;
+    const closeOnOutsidePress = (event) => {
+      if (
+        showNotifications &&
+        !notificationPopoverRef.current?.contains(event.target) &&
+        !notificationButtonRef.current?.contains(event.target)
+      ) {
+        setShowNotifications(false);
+      }
+      if (showMenu && !profileMenuRef.current?.contains(event.target)) {
+        setShowMenu(false);
+      }
     };
-    document.addEventListener("mousedown", closeOnOutsideClick);
-    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
-  }, [showNotifications]);
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") {
+        setShowNotifications(false);
+        setShowMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", closeOnOutsidePress);
+    document.addEventListener("touchstart", closeOnOutsidePress, { passive: true });
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsidePress);
+      document.removeEventListener("touchstart", closeOnOutsidePress);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [showNotifications, showMenu]);
 
   return (
     <>
@@ -125,7 +148,16 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
         <div className="header-right">
 
           {/* NOTIFICATION */}
-          <button className="header-icon notification" onClick={() => setShowNotifications(open => !open)} aria-label="Open notifications" aria-expanded={showNotifications}>
+          <button
+            ref={notificationButtonRef}
+            className="header-icon notification"
+            onClick={() => {
+              setShowMenu(false);
+              setShowNotifications(open => !open);
+            }}
+            aria-label="Open notifications"
+            aria-expanded={showNotifications}
+          >
             <Bell size={20} />
             {unreadNotifications > 0 && <span>{unreadNotifications}</span>}
           </button>
@@ -156,11 +188,16 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
 
 
           {/* PROFILE */}
-          <div className="profile-menu">
+          <div className="profile-menu" ref={profileMenuRef}>
 
             <button
               className="profile"
-              onClick={() => setShowMenu(!showMenu)}
+              aria-expanded={showMenu}
+              aria-haspopup="menu"
+              onClick={() => {
+                setShowNotifications(false);
+                setShowMenu(open => !open);
+              }}
             >
 
               <div className="profile-avatar">
