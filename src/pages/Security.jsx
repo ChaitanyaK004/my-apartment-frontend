@@ -98,12 +98,32 @@ export default function Security({ user }) {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    const syncEvents = () => load();
+    const syncEvents = () => load(false);
+    const syncVisitors = () => {
+      apiRequest("/visitors", { noCache: true })
+        .then((v) => {
+          if (Array.isArray(v)) {
+            setVisitors(v);
+            setCachedData("sec_visitors", v);
+          }
+        })
+        .catch(() => {});
+      apiRequest("/security/summary", { noCache: true })
+        .then((s) => {
+          if (s) {
+            setSummary(s);
+            setCachedData("sec_summary", s);
+          }
+        })
+        .catch(() => {});
+    };
     window.addEventListener("emergency:resolved", syncEvents);
     window.addEventListener("emergency:broadcasted", syncEvents);
+    window.addEventListener("visitors:updated", syncVisitors);
     return () => {
       window.removeEventListener("emergency:resolved", syncEvents);
       window.removeEventListener("emergency:broadcasted", syncEvents);
+      window.removeEventListener("visitors:updated", syncVisitors);
     };
   }, [load]);
 

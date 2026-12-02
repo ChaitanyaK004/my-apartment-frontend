@@ -20,20 +20,12 @@ import {
   XCircle,
 } from "lucide-react";
 
-const visitorData = [
-  { id: "VIS-501", name: "Rahul Patil", purpose: "Personal Visit", resident: "Arjun Mehta", flat: "A-1203", phone: "+91 98765 10101", vehicle: "MH 09 AB 2345", time: "28 May 2026, 10:30 AM", status: "Checked In" },
-  { id: "VIS-500", name: "Amit Shah", purpose: "Delivery", resident: "Priya Patel", flat: "C-502", phone: "+91 98765 10102", vehicle: "-", time: "27 May 2026, 06:15 PM", status: "Checked Out" },
-  { id: "VIS-499", name: "Priya Desai", purpose: "Personal Visit", resident: "Rahul Sharma", flat: "B-304", phone: "+91 98765 10103", vehicle: "MH 09 XY 9821", time: "26 May 2026, 11:20 AM", status: "Approved" },
-  { id: "VIS-498", name: "Sunil Kumar", purpose: "Service Provider", resident: "Amit Singh", flat: "D-204", phone: "+91 98765 10104", vehicle: "-", time: "25 May 2026, 04:40 PM", status: "Pending" },
-  { id: "VIS-497", name: "Kavita Rao", purpose: "Personal Visit", resident: "Sneha Pillai", flat: "A-1102", phone: "+91 98765 10105", vehicle: "MH 09 CD 5577", time: "24 May 2026, 02:10 PM", status: "Checked Out" },
-];
-
 const styleStatus = (value) => (value || "").toLowerCase().replaceAll(" ", "-");
 
 function Visitors({ user }) {
-  const [visitors, setVisitors] = useState(() => getCachedData("visitors", visitorData));
+  const [visitors, setVisitors] = useState(() => getCachedData("visitors", []));
   const [selected, setSelected] = useState(() => {
-    const list = getCachedData("visitors", visitorData);
+    const list = getCachedData("visitors", []);
     return list[0] || null;
   });
   const [search, setSearch] = useState("");
@@ -49,9 +41,9 @@ function Visitors({ user }) {
   const isGuardOrAdmin = role === "admin" || role === "security guard" || role === "guard" || role === "secretary";
 
   const loadVisitors = () => {
-    apiRequest("/visitors")
+    apiRequest("/visitors", { noCache: true })
       .then((items) => {
-        if (items && items.length) {
+        if (Array.isArray(items)) {
           setVisitors(items);
           setCachedData("visitors", items);
           setSelected((prev) => {
@@ -59,7 +51,7 @@ function Visitors({ user }) {
               const match = items.find((it) => it.id === prev.id);
               if (match) return match;
             }
-            return items[0];
+            return items[0] || null;
           });
         }
       })
@@ -70,14 +62,43 @@ function Visitors({ user }) {
     loadVisitors();
     const interval = window.setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) loadVisitors();
-    }, 15000);
+    }, 5000);
     const onFocus = () => loadVisitors();
+    const onVisible = () => {
+      if (typeof document !== "undefined" && !document.hidden) loadVisitors();
+    };
+    const onVisitorsUpdated = (event) => {
+      const detail = event?.detail;
+      if (isResident && detail?.flat && user?.flat && detail.flat.toUpperCase() !== String(user.flat).trim().toUpperCase()) {
+        return;
+      }
+      if (detail?.action === "deleted" && detail?.id) {
+        setVisitors((list) => {
+          const next = list.filter((it) => it.id !== detail.id);
+          setCachedData("visitors", next);
+          return next;
+        });
+        setSelected((prev) => (prev?.id === detail.id ? null : prev));
+      } else if (detail?.action === "updated" && detail?.id && detail?.status) {
+        setVisitors((list) => {
+          const next = list.map((it) => (it.id === detail.id ? { ...it, status: detail.status } : it));
+          setCachedData("visitors", next);
+          return next;
+        });
+        setSelected((prev) => (prev?.id === detail.id ? { ...prev, status: detail.status } : prev));
+      }
+      loadVisitors();
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("visitors:updated", onVisitorsUpdated);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("visitors:updated", onVisitorsUpdated);
     };
-  }, []);
+  }, [isResident, user?.flat]);
 
   function notify(message) {
     setNotice(message);
@@ -94,33 +115,50 @@ function Visitors({ user }) {
     [visitors, search, filter]
   );
 
-  const changeStatus = async (v, status) => {
+  const applyVisitorStatus = async (target, status, successMessage) => {
+    if (!target) return;
+    if (String(target.id).startsWith("temp-")) {
+      notify("Confirming visitor entry on server, please wait a moment...");
+      return;
+    }
+    const previous = target;
+    // Instant optimistic UI update (0ms perceived delay)
+    setVisitors((list) => {
+      const next = list.map((item) => (item.id === target.id ? { ...item, status } : item));
+      setCachedData("visitors", next);
+      return next;
+    });
+    setSelected((prev) => (prev?.id === target.id ? { ...prev, status } : prev));
+    notify(successMessage);
+
     try {
-      const updated = await apiRequest(`/visitors/${v.id}`, {
+      const updated = await apiRequest(`/visitors/${target.id}`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      setVisitors((list) => list.map((item) => (item.id === v.id ? updated : item)));
-      setSelected(updated);
-      notify(`${v.name} is now ${status}.`);
+      setVisitors((list) => {
+        const next = list.map((item) => (item.id === target.id ? updated : item));
+        setCachedData("visitors", next);
+        return next;
+      });
+      setSelected((prev) => (prev?.id === target.id ? updated : prev));
     } catch (err) {
+      setVisitors((list) => {
+        const next = list.map((item) => (item.id === target.id ? previous : item));
+        setCachedData("visitors", next);
+        return next;
+      });
+      setSelected((prev) => (prev?.id === target.id ? previous : prev));
+      loadVisitors();
       notify(err.message || "Failed to update visitor status");
     }
   };
 
-  const updateStatus = async (status) => {
+  const changeStatus = (v, status) => applyVisitorStatus(v, status, `${v.name} is now ${status}.`);
+
+  const updateStatus = (status) => {
     if (!selected) return;
-    try {
-      const updated = await apiRequest(`/visitors/${selected.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
-      setVisitors((list) => list.map((v) => (v.id === selected.id ? updated : v)));
-      setSelected(updated);
-      notify(`${selected.name} has been ${status.toLowerCase()}.`);
-    } catch (err) {
-      notify(err.message || "Failed to update status");
-    }
+    return applyVisitorStatus(selected, status, `${selected.name} has been ${status.toLowerCase()}.`);
   };
 
   const handleDeleteVisitor = (v) => {
@@ -130,20 +168,33 @@ function Visitors({ user }) {
   const confirmDeleteVisitor = async () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
+    if (String(target.id).startsWith("temp-")) {
+      notify("Confirming visitor entry on server, please wait a moment...");
+      return;
+    }
+    const snapshot = visitors;
     setDeleting(true);
+    setDeleteTarget(null);
+    setVisitors((list) => {
+      const next = list.filter((it) => it.id !== target.id);
+      setCachedData("visitors", next);
+      return next;
+    });
+    setSelected((prev) => {
+      if (prev?.id === target.id) {
+        return snapshot.find((it) => it.id !== target.id) || null;
+      }
+      return prev;
+    });
+    notify(`🗑️ Visitor entry ${target.id} (${target.name}) deleted.`);
+
     try {
       await apiRequest(`/visitors/${target.id}`, { method: "DELETE" });
-      setVisitors((list) => list.filter((it) => it.id !== target.id));
-      setSelected((prev) => {
-        if (prev?.id === target.id) {
-          return visitors.find((it) => it.id !== target.id) || null;
-        }
-        return prev;
-      });
-      setDeleteTarget(null);
-      notify(`🗑️ Visitor entry ${target.id} (${target.name}) deleted.`);
-      loadVisitors();
     } catch (err) {
+      setVisitors(snapshot);
+      setCachedData("visitors", snapshot);
+      setSelected(target);
+      loadVisitors();
       notify(`Failed to delete visitor: ${err.message || "Error"}`);
     } finally {
       setDeleting(false);
@@ -153,24 +204,75 @@ function Visitors({ user }) {
   const addVisitor = async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") || "").trim();
+    const purpose = String(form.get("purpose") || "Personal Visit").trim();
+    const flat = String(isResident ? user?.flat || "" : form.get("flat") || "").trim().toUpperCase();
+    const phone = String(form.get("phone") || "").trim();
+    const resident = String(isResident ? user?.name || "" : form.get("resident") || "").trim() || "Resident";
+    const vehicle = String(form.get("vehicle") || "").trim();
+    const rawVisitTime = form.get("visitTime");
+    const visitDate = rawVisitTime ? new Date(rawVisitTime) : new Date();
+    const visitTimeIso = Number.isNaN(visitDate.getTime()) ? new Date().toISOString() : visitDate.toISOString();
+
+    const tempId = `temp-${Date.now()}`;
+    const optimisticItem = {
+      id: tempId,
+      name,
+      purpose,
+      flat,
+      phone,
+      resident,
+      vehicle: vehicle || "-",
+      visitTime: visitTimeIso,
+      time: new Date(visitTimeIso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }),
+      status: "Approved",
+    };
+
+    // Instant optimistic UI update (0ms perceived delay)
+    setVisitors((list) => {
+      const next = [optimisticItem, ...list];
+      setCachedData("visitors", next);
+      return next;
+    });
+    setSelected(optimisticItem);
+    setDetailClosed(false);
+    setShowForm(false);
+    notify("Visitor approved and added to the register.");
+
     try {
       const item = await apiRequest("/visitors", {
         method: "POST",
         body: JSON.stringify({
-          name: form.get("name"),
-          purpose: form.get("purpose"),
-          flat: isResident ? user?.flat : form.get("flat"),
-          phone: form.get("phone"),
+          name,
+          purpose,
+          flat,
+          phone,
           resident: isResident ? user?.name : form.get("resident"),
-          vehicle: form.get("vehicle"),
-          visitTime: form.get("visitTime") ? new Date(form.get("visitTime")).toISOString() : undefined,
+          vehicle,
+          visitTime: rawVisitTime ? visitTimeIso : undefined,
         }),
       });
-      setVisitors((list) => [item, ...list]);
-      setSelected(item);
-      setShowForm(false);
-      notify("Visitor approved and added to the register.");
+      setVisitors((list) => {
+        const mapped = list.map((x) => (x.id === tempId || x.id === item.id ? item : x));
+        const seen = new Set();
+        const next = mapped.filter((x) => {
+          if (seen.has(x.id)) return false;
+          seen.add(x.id);
+          return true;
+        });
+        if (!seen.has(item.id)) next.unshift(item);
+        setCachedData("visitors", next);
+        return next;
+      });
+      setSelected((prev) => (!prev || prev.id === tempId || prev.id === item.id ? item : prev));
     } catch (err) {
+      setVisitors((list) => {
+        const next = list.filter((x) => x.id !== tempId);
+        setCachedData("visitors", next);
+        return next;
+      });
+      setSelected((prev) => (prev?.id === tempId ? null : prev));
+      loadVisitors();
       notify(err.message || "Failed to register visitor");
     }
   };

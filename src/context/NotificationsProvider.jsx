@@ -136,6 +136,12 @@ export default function NotificationsProvider({ user, children }) {
           invalidateCache("parking_reservations");
           window.dispatchEvent(new CustomEvent("parking:updated", { detail: item }));
         }
+        if (item?.type === "Visitor" || item?.link === "/visitors") {
+          invalidateCache("visitors");
+          invalidateCache("sec_visitors");
+          invalidateCache("sec_summary");
+          window.dispatchEvent(new CustomEvent("visitors:updated", { detail: item }));
+        }
         playNotificationPing();
         setToast(item);
         window.clearTimeout(toastTimer.current);
@@ -146,6 +152,13 @@ export default function NotificationsProvider({ user, children }) {
     const onParkingUpdated = (data) => {
       invalidateCache("parking_reservations");
       window.dispatchEvent(new CustomEvent("parking:updated", { detail: data }));
+    };
+
+    const onVisitorsUpdated = (data) => {
+      invalidateCache("visitors");
+      invalidateCache("sec_visitors");
+      invalidateCache("sec_summary");
+      window.dispatchEvent(new CustomEvent("visitors:updated", { detail: data }));
     };
 
     const onEmergencyBroadcast = (data) => {
@@ -213,6 +226,7 @@ export default function NotificationsProvider({ user, children }) {
             if (event === "emergency" && data) onEmergencyBroadcast(JSON.parse(data));
             if (event === "emergency_resolved" && data) onEmergencyResolved(JSON.parse(data));
             if (event === "parking_updated" && data) onParkingUpdated(JSON.parse(data));
+            if (event === "visitors_updated" && data) onVisitorsUpdated(JSON.parse(data));
           }
         }
       } catch {
