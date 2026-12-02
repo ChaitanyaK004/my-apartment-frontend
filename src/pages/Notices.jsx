@@ -9,7 +9,9 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Clock,
   FileText,
+  Lock,
   Megaphone,
   Pin,
   Plus,
@@ -94,6 +96,36 @@ const noticeSeed = [
 
 const categoryClass = (name) => (name ? name.toLowerCase() : "community");
 
+const toLocalDateTimeInput = (ms) => {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+function getPollDeadlineInfo(item, nowMs) {
+  if (!item || item.type !== "Poll" || !item.pollDeadline) return null;
+  const dl = new Date(item.pollDeadline);
+  if (Number.isNaN(dl.getTime())) return null;
+  const formatted =
+    item.pollDeadlineFormatted ||
+    dl.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const diff = dl.getTime() - nowMs;
+  if (diff <= 0) {
+    return { isClosed: true, shortLabel: "Closed", label: `Voting closed on ${formatted}`, formatted };
+  }
+  let shortLabel;
+  if (diff < 60 * 60_000) {
+    shortLabel = `Ends in ${Math.max(1, Math.ceil(diff / 60_000))}m`;
+  } else if (diff < 24 * 3600_000) {
+    const hrs = Math.floor(diff / 3600_000);
+    const mins = Math.floor((diff % 3600_000) / 60_000);
+    shortLabel = mins > 0 ? `Ends in ${hrs}h ${mins}m` : `Ends in ${hrs}h`;
+  } else {
+    shortLabel = `Ends in ${Math.ceil(diff / (24 * 3600_000))}d`;
+  }
+  return { isClosed: false, shortLabel, label: `Voting closes ${formatted}`, formatted };
+}
+
 function Notices({ user: propUser }) {
   const storedUser = (() => {
     try {
@@ -132,7 +164,14 @@ function Notices({ user: propUser }) {
   const [toastNotice, setToastNotice] = useState("");
   const [formType, setFormType] = useState(isAdmin ? "Notice" : "Suggestion");
   const [pollOptions, setPollOptions] = useState(["", ""]);
+  const [pollDeadline, setPollDeadline] = useState("");
+  const [now, setNow] = useState(() => Date.now());
   const [confirmDeleteNotice, setConfirmDeleteNotice] = useState(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const notify = (message) => {
     setToastNotice(message);
@@ -204,11 +243,20 @@ function Notices({ user: propUser }) {
     const data = new FormData(event.currentTarget);
 
     let cleanOptions = [];
+    let deadlineIso;
     if (formType === "Poll") {
       cleanOptions = pollOptions.map((o) => o.trim()).filter(Boolean);
       if (cleanOptions.length < 2) {
         notify("Please enter at least 2 poll choices.");
         return;
+      }
+      if (pollDeadline) {
+        const dl = new Date(pollDeadline);
+        if (Number.isNaN(dl.getTime()) || dl <= new Date()) {
+          notify("Please select a future date and time for the poll deadline.");
+          return;
+        }
+        deadlineIso = dl.toISOString();
       }
     }
 
@@ -223,14 +271,20 @@ function Notices({ user: propUser }) {
           body: data.get("body"),
           pinned: isAdmin && data.get("pinned") === "on",
           pollOptions: cleanOptions,
+          ...(deadlineIso ? { pollDeadline: deadlineIso } : {}),
         }),
       });
 
-      setNotices((list) => [item, ...list]);
+      setNotices((list) => {
+        const next = [item, ...list];
+        setCachedData("notices", next);
+        return next;
+      });
       setSelected(item);
       setShowForm(false);
       setFormType(isAdmin ? "Notice" : "Suggestion");
       setPollOptions(["", ""]);
+      setPollDeadline("");
       notify(formType === "Poll" ? "Community poll published successfully!" : "Notice published successfully.");
     } catch (err) {
       notify(err.message);
@@ -251,9 +305,16 @@ function Notices({ user: propUser }) {
     notify("Notice acknowledged.");
   };
 
+  const selectedDeadline = useMemo(() => getPollDeadlineInfo(selected, now), [selected, now]);
+  const isSelectedPollClosed = Boolean(selectedDeadline?.isClosed);
+
   const vote = async (index) => {
     if (isStaff) {
       notify("Voting in society polls is restricted to residents only.");
+      return;
+    }
+    if (isSelectedPollClosed) {
+      notify("Voting for this poll has closed (deadline passed).");
       return;
     }
     try {
@@ -261,11 +322,19 @@ function Notices({ user: propUser }) {
         method: "POST",
         body: JSON.stringify({ optionIndex: index, voter: currentVoterId }),
       });
-      setNotices((list) => list.map((n) => (n.id === updated.id ? updated : n)));
+      setNotices((list) => {
+        const next = list.map((n) => (n.id === updated.id ? updated : n));
+        setCachedData("notices", next);
+        return next;
+      });
       setSelected(updated);
       notify("Your vote has been recorded!");
     } catch (err) {
-      // Offline simulation fallback
+      if (err?.status >= 400 && err?.status < 500) {
+        notify(err.message || "Unable to submit vote.");
+        return;
+      }
+      // Offline simulation fallback only when unreachable
       setSelected((prev) => {
         if (!prev || prev.type !== "Poll") return prev;
         const voters = prev.voters || [];
@@ -346,6 +415,7 @@ function Notices({ user: propUser }) {
                 onClick={() => {
                   setFormType("Poll");
                   setPollOptions(["", ""]);
+                  setPollDeadline("");
                   setShowForm(true);
                 }}
               >
@@ -355,6 +425,7 @@ function Notices({ user: propUser }) {
                 className="notice-primary"
                 onClick={() => {
                   setFormType("Notice");
+                  setPollDeadline("");
                   setShowForm(true);
                 }}
               >
@@ -366,6 +437,7 @@ function Notices({ user: propUser }) {
               className="notice-primary"
               onClick={() => {
                 setFormType("Suggestion");
+                setPollDeadline("");
                 setShowForm(true);
               }}
             >
@@ -379,7 +451,7 @@ function Notices({ user: propUser }) {
         <NStat icon={<FileText />} value={notices.length} label="Total Notices" color="purple" />
         <NStat
           icon={<Vote />}
-          value={notices.filter((n) => n.type === "Poll").length}
+          value={notices.filter((n) => n.type === "Poll" && !getPollDeadlineInfo(n, now)?.isClosed).length}
           label="Active Polls"
           color="blue"
         />
@@ -439,6 +511,7 @@ function Notices({ user: propUser }) {
                   (user?.flat && v.voter && v.voter.includes(user.flat))
               );
               const pollVotesCount = item.totalVotes ?? (item.pollOptions || []).reduce((s, x) => s + (x.votes || 0), 0);
+              const itemDeadline = isPoll ? getPollDeadlineInfo(item, now) : null;
 
               return (
                 <button
@@ -453,6 +526,11 @@ function Notices({ user: propUser }) {
                     <b>{item.title}</b>
                     <small style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 2 }}>
                       {isPoll && <span className="notice-badge-poll"><Vote size={10} /> Poll</span>}
+                      {itemDeadline && (
+                        <span className={itemDeadline.isClosed ? "notice-badge-closed" : "notice-badge-deadline"}>
+                          {itemDeadline.isClosed ? <Lock size={10} /> : <Clock size={10} />} {itemDeadline.shortLabel}
+                        </span>
+                      )}
                       {userVoted && <span className="notice-badge-voted"><Check size={10} /> Voted</span>}
                       {isPoll ? `${pollVotesCount} votes` : item.category} · {item.audience}
                     </small>
@@ -555,8 +633,19 @@ function Notices({ user: propUser }) {
                     <TrendingUp size={13} /> {selectedTotalVotes} {selectedTotalVotes === 1 ? "Total Vote" : "Total Votes"}
                   </span>
                 </div>
+                {selectedDeadline && (
+                  <div className={`poll-deadline-banner ${selectedDeadline.isClosed ? "closed" : "open"}`}>
+                    {selectedDeadline.isClosed ? <Lock size={14} /> : <Clock size={14} />}
+                    <span>
+                      {selectedDeadline.label}
+                      {!selectedDeadline.isClosed ? ` · ${selectedDeadline.shortLabel}` : ""}
+                    </span>
+                  </div>
+                )}
                 <p className="poll-prompt">
-                  {isStaff
+                  {isSelectedPollClosed
+                    ? "🔒 Voting has closed for this poll. Final results are locked:"
+                    : isStaff
                     ? "🔒 Live Poll Results (Voting is restricted to society residents):"
                     : "Cast your vote by selecting an option below:"}
                 </p>
@@ -569,14 +658,16 @@ function Notices({ user: propUser }) {
                       : selectedTotalVotes > 0
                       ? Math.round((opt.votes / selectedTotalVotes) * 100)
                       : 0;
+                    const votingLocked = isStaff || isSelectedPollClosed;
 
                     return (
                       <button
                         type="button"
                         key={i}
                         className={`poll-option-btn ${hasVotedThis ? "voted-active" : ""}`}
-                        onClick={isStaff ? undefined : () => vote(i)}
-                        style={isStaff ? { cursor: "default" } : {}}
+                        onClick={votingLocked ? undefined : () => vote(i)}
+                        disabled={votingLocked}
+                        style={votingLocked ? { cursor: "default", opacity: isSelectedPollClosed && !hasVotedThis ? 0.78 : 1 } : {}}
                       >
                         <div className="poll-progress-fill" style={{ width: `${pct}%` }} />
                         <div className="poll-option-content">
@@ -597,7 +688,24 @@ function Notices({ user: propUser }) {
                   })}
                 </div>
 
-                {isStaff ? (
+                {isSelectedPollClosed ? (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: "#fca5a5",
+                      marginTop: 12,
+                      padding: "10px 14px",
+                      borderRadius: "8px",
+                      background: "rgba(239, 68, 68, 0.12)",
+                      border: "1px solid rgba(239, 68, 68, 0.3)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    🔒 <span>This poll ended on {selectedDeadline?.formatted}. Voting is no longer open.</span>
+                  </div>
+                ) : isStaff ? (
                   <div
                     style={{
                       fontSize: 11.5,
@@ -812,6 +920,45 @@ function Notices({ user: propUser }) {
                     <Plus size={14} /> Add Another Choice
                   </button>
                 )}
+
+                <label style={{ marginTop: 12 }}>
+                  Voting Deadline (Optional)
+                  <div className="poll-deadline-presets">
+                    <button
+                      type="button"
+                      onClick={() => setPollDeadline(toLocalDateTimeInput(Date.now() + 24 * 3600_000))}
+                    >
+                      +24 Hours
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPollDeadline(toLocalDateTimeInput(Date.now() + 3 * 24 * 3600_000))}
+                    >
+                      +3 Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPollDeadline(toLocalDateTimeInput(Date.now() + 7 * 24 * 3600_000))}
+                    >
+                      +1 Week
+                    </button>
+                    {pollDeadline && (
+                      <button
+                        type="button"
+                        onClick={() => setPollDeadline("")}
+                      >
+                        No Deadline
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="datetime-local"
+                    name="pollDeadline"
+                    value={pollDeadline}
+                    min={toLocalDateTimeInput(Date.now() + 60_000)}
+                    onChange={(e) => setPollDeadline(e.target.value)}
+                  />
+                </label>
               </div>
             )}
 
