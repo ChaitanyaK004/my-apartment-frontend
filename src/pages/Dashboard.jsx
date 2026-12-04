@@ -62,6 +62,9 @@ export default function Dashboard({ user }) {
   const [showUtilityModal, setShowUtilityModal] = useState(false);
   const [utilityForm, setUtilityForm] = useState(DEFAULT_UTILITIES);
   const [savingUtilities, setSavingUtilities] = useState(false);
+  const [myBills, setMyBills] = useState(() =>
+    role === ROLES.RESIDENT ? getCachedData("payments", []) : []
+  );
 
   const [stats, setStats] = useState(() =>
     getCachedData("dashboard_stats", {
@@ -70,6 +73,9 @@ export default function Dashboard({ user }) {
       collectionRate: 60,
       pendingTotal: 4350,
       myPendingDues: 0,
+      myPendingCount: 0,
+      latestPendingMonth: "",
+      myAwaitingApprovalDues: 0,
       myVisitorsCount: 0,
       pendingVisitorsCount: 0,
       insideVisitorsCount: 0,
@@ -107,16 +113,16 @@ export default function Dashboard({ user }) {
   useEffect(() => {
     let active = true;
 
-    const fetchStats = () => {
+    const fetchStats = (force = false) => {
       const fetches = [
         apiRequest("/complaints").catch(() => []),
       ];
 
       if (role === ROLES.ADMIN) {
         fetches.push(apiRequest("/residents").catch(() => []));
-        fetches.push(apiRequest("/payments/summary").catch(() => null));
+        fetches.push(apiRequest("/payments/summary", force ? { noCache: true } : undefined).catch(() => null));
       } else if (role === ROLES.RESIDENT) {
-        fetches.push(apiRequest("/payments").catch(() => []));
+        fetches.push(apiRequest("/payments", { noCache: true }).catch(() => []));
         fetches.push(apiRequest("/visitors").catch(() => []));
       } else if (role === ROLES.GUARD) {
         fetches.push(apiRequest("/visitors").catch(() => []));
@@ -141,6 +147,8 @@ export default function Dashboard({ user }) {
         let collectionRate = 60;
         let pendingTotal = 4350;
         let myPendingDues = 0;
+        let myPendingCount = 0;
+        let latestPendingMonth = "";
         let myAwaitingApprovalDues = 0;
         let myVisitorsCount = 0;
         let pendingVisitorsCount = 0;
@@ -155,9 +163,14 @@ export default function Dashboard({ user }) {
           }
         } else if (role === ROLES.RESIDENT || role?.toLowerCase() === "resident") {
           if (Array.isArray(extra1)) {
-            myPendingDues = extra1
-              .filter((p) => p.status === "Pending" || p.status === "Overdue" || p.status === "Rejected")
-              .reduce((sum, p) => sum + (p.amount || 0), 0);
+            setMyBills(extra1);
+            setCachedData("payments", extra1);
+            const pendingBills = extra1.filter(
+              (p) => p.status === "Pending" || p.status === "Overdue" || p.status === "Rejected"
+            );
+            myPendingCount = pendingBills.length;
+            latestPendingMonth = pendingBills[0]?.month || "";
+            myPendingDues = pendingBills.reduce((sum, p) => sum + (p.amount || 0), 0);
             myAwaitingApprovalDues = extra1
               .filter((p) => p.status === "Pending Approval" || p.status === "Under Verification")
               .reduce((sum, p) => sum + (p.amount || 0), 0);
@@ -183,6 +196,8 @@ export default function Dashboard({ user }) {
           collectionRate,
           pendingTotal,
           myPendingDues,
+          myPendingCount,
+          latestPendingMonth,
           myAwaitingApprovalDues,
           myVisitorsCount,
           pendingVisitorsCount,
@@ -221,6 +236,8 @@ export default function Dashboard({ user }) {
       }
     };
     window.addEventListener("utilities:updated", onUtilitiesUpdated);
+    const onPaymentsUpdated = () => fetchStats(true);
+    window.addEventListener("payments:updated", onPaymentsUpdated);
     const interval = window.setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
         fetchStats();
@@ -228,7 +245,7 @@ export default function Dashboard({ user }) {
       }
     }, 20000);
     const onFocus = () => {
-      fetchStats();
+      fetchStats(true);
       fetchUtilities();
     };
     window.addEventListener("focus", onFocus);
@@ -238,6 +255,7 @@ export default function Dashboard({ user }) {
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("utilities:updated", onUtilitiesUpdated);
+      window.removeEventListener("payments:updated", onPaymentsUpdated);
     };
   }, [role]);
 
@@ -715,7 +733,9 @@ export default function Dashboard({ user }) {
                   }
                   subtitle={
                     stats.myPendingDues
-                      ? "Pending payment"
+                      ? stats.myPendingCount > 0
+                        ? `${stats.myPendingCount} bill${stats.myPendingCount > 1 ? "s" : ""} due${stats.latestPendingMonth ? ` · ${stats.latestPendingMonth}` : ""} →`
+                        : "Pending payment"
                       : stats.myAwaitingApprovalDues
                       ? "Awaiting Admin approval ⏳"
                       : "All cleared ✅"
@@ -856,6 +876,63 @@ export default function Dashboard({ user }) {
           </section>
         </div>
       </div>
+
+      {/* RESIDENT MAINTENANCE BILLS: Shows bills generated by Admin immediately */}
+      {role === ROLES.RESIDENT && (() => {
+        const normFlat = (v) => String(v || "").replace(/[-\s]+/g, "").toUpperCase();
+        const myFlatNorm = normFlat(user?.flat);
+        const scopedBills = myFlatNorm
+          ? myBills.filter((b) => !b.flat || normFlat(b.flat) === myFlatNorm)
+          : myBills;
+        if (!scopedBills.length) return null;
+        return (
+        <section className="resident-bills-panel">
+          <div className="card-header">
+            <div>
+              <h3>My Maintenance Bills</h3>
+              <p>Generated invoices &amp; monthly dues for Flat {user?.flat || "A-1203"}</p>
+            </div>
+            <button onClick={() => navigate("/payments")}>View All Bills →</button>
+          </div>
+          <div className="resident-bills-grid">
+            {[...scopedBills]
+              .sort((a, b) => {
+                const rank = (s) =>
+                  s === "Overdue" ? 0 : s === "Pending" || s === "Rejected" ? 1 : s === "Pending Approval" || s === "Under Verification" ? 2 : 3;
+                return rank(a.status) - rank(b.status);
+              })
+              .slice(0, 4)
+              .map((bill) => {
+                const unpaid = bill.status === "Pending" || bill.status === "Overdue" || bill.status === "Rejected";
+                const statusCls = String(bill.status || "Pending").toLowerCase().replace(/\s+/g, "-");
+                return (
+                  <article className="resident-bill-item" key={bill.id}>
+                    <div className="resident-bill-top">
+                      <div>
+                        <strong>{bill.month || "Maintenance Bill"}</strong>
+                        <small>
+                          {bill.id} · Flat {bill.flat || user?.flat} · Due {bill.date || "-"}
+                        </small>
+                      </div>
+                      <span className={`resident-bill-badge ${statusCls}`}>{bill.status}</span>
+                    </div>
+                    <div className="resident-bill-bottom">
+                      <span className="resident-bill-amount">₹{(bill.amount || 0).toLocaleString("en-IN")}</span>
+                      <button
+                        type="button"
+                        className={`resident-bill-pay ${unpaid ? "" : "secondary"}`}
+                        onClick={() => navigate("/payments")}
+                      >
+                        {unpaid ? "Pay Now →" : "View Details →"}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+          </div>
+        </section>
+        );
+      })()}
 
       {/* BOTTOM SECTION: Role-Tailored Activity (Notices, Bookings, Visitors/Tasks) */}
       <RecentActivity user={user} />

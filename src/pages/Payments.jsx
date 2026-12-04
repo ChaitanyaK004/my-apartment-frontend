@@ -112,8 +112,8 @@ export default function Payments({ user }) {
     window.setTimeout(() => setNotice(""), 4000);
   };
 
-  const loadPayments = () => {
-    apiRequest("/payments")
+  const loadPayments = (force = false) => {
+    apiRequest("/payments", force ? { noCache: true } : undefined)
       .then((items) => {
         setPayments(items);
         setCachedData("payments", items);
@@ -136,7 +136,7 @@ export default function Payments({ user }) {
       })
       .catch((err) => notify(err.message));
 
-    apiRequest("/payments/summary")
+    apiRequest("/payments/summary", force ? { noCache: true } : undefined)
       .then((res) => {
         setSummary(res);
         setCachedData("payments_summary", res);
@@ -157,13 +157,16 @@ export default function Payments({ user }) {
   useEffect(() => {
     loadPayments();
     const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && !document.hidden) loadPayments();
+      if (typeof document !== "undefined" && !document.hidden) loadPayments(true);
     }, 15000);
-    const onFocus = () => loadPayments();
+    const onFocus = () => loadPayments(true);
+    const onPaymentsUpdated = () => loadPayments(true);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("payments:updated", onPaymentsUpdated);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("payments:updated", onPaymentsUpdated);
     };
   }, []);
 
@@ -533,11 +536,16 @@ export default function Payments({ user }) {
           method: "Unpaid",
         }),
       });
-      setPayments((prev) => [doc, ...prev]);
+      setPayments((prev) => {
+        const next = [doc, ...prev];
+        setCachedData("payments", next);
+        return next;
+      });
       setSelected(doc);
       setShowGenerate(false);
       notify(`Maintenance bill of ${money(amount)} created for Flat ${flat} (${month})`);
-      apiRequest("/payments/summary").then(setSummary).catch(() => {});
+      window.dispatchEvent(new CustomEvent("payments:updated", { detail: { action: "created", payment: doc } }));
+      apiRequest("/payments/summary", { noCache: true }).then(setSummary).catch(() => {});
     } catch (err) {
       notify(err.message);
     }

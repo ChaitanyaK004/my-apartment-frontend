@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getApiUrl, apiRequest } from "../services/api";
+import { getApiUrl, apiRequest, clearApiCache } from "../services/api";
 import { invalidateCache } from "../services/cache";
 import { NotificationsContext } from "./notifications";
 import EmergencyAlertOverlay from "../components/common/EmergencyAlertOverlay";
@@ -142,6 +142,13 @@ export default function NotificationsProvider({ user, children }) {
           invalidateCache("sec_summary");
           window.dispatchEvent(new CustomEvent("visitors:updated", { detail: item }));
         }
+        if (item?.type === "Billing" || item?.link === "/payments") {
+          clearApiCache();
+          invalidateCache("payments");
+          invalidateCache("payments_summary");
+          invalidateCache("dashboard_stats");
+          window.dispatchEvent(new CustomEvent("payments:updated", { detail: item }));
+        }
         playNotificationPing();
         setToast(item);
         window.clearTimeout(toastTimer.current);
@@ -164,6 +171,14 @@ export default function NotificationsProvider({ user, children }) {
     const onUtilitiesUpdated = (data) => {
       invalidateCache("utilities_metrics");
       window.dispatchEvent(new CustomEvent("utilities:updated", { detail: data }));
+    };
+
+    const onPaymentsUpdated = (data) => {
+      clearApiCache();
+      invalidateCache("payments");
+      invalidateCache("payments_summary");
+      invalidateCache("dashboard_stats");
+      window.dispatchEvent(new CustomEvent("payments:updated", { detail: data }));
     };
 
     const onEmergencyBroadcast = (data) => {
@@ -233,6 +248,7 @@ export default function NotificationsProvider({ user, children }) {
             if (event === "parking_updated" && data) onParkingUpdated(JSON.parse(data));
             if (event === "visitors_updated" && data) onVisitorsUpdated(JSON.parse(data));
             if (event === "utilities_updated" && data) onUtilitiesUpdated(JSON.parse(data));
+            if (event === "payments_updated" && data) onPaymentsUpdated(JSON.parse(data));
           }
         }
       } catch {
