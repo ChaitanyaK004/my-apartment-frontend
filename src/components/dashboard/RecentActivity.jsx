@@ -6,6 +6,20 @@ import communityHall from "../../assets/community hall.jpeg";
 import { apiRequest } from "../../services/api";
 import { ROLES } from "../../config/access";
 
+function rowInteraction(onOpen) {
+  return {
+    role: "button",
+    tabIndex: 0,
+    onClick: onOpen,
+    onKeyDown: (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onOpen();
+      }
+    },
+  };
+}
+
 function RecentActivity({ user }) {
   const navigate = useNavigate();
   const role = user?.role || ROLES.RESIDENT;
@@ -64,7 +78,11 @@ function RecentActivity({ user }) {
 
         {notices.length > 0 ? (
           notices.map((n, idx) => (
-            <div className="activity-item" key={n.id || idx}>
+            <div
+              className="activity-item clickable"
+              key={n.id || idx}
+              {...rowInteraction(() => navigate("/notices", { state: { selectedId: n.id } }))}
+            >
               <div className={`activity-symbol ${idx === 0 ? "purple" : idx === 1 ? "green" : "orange"}`}>
                 {n.type === "Urgent" ? "⚡" : n.type === "Event" ? "📅" : "📢"}
               </div>
@@ -78,7 +96,7 @@ function RecentActivity({ user }) {
           ))
         ) : (
           <>
-            <div className="activity-item">
+            <div className="activity-item clickable" {...rowInteraction(() => navigate("/notices"))}>
               <div className="activity-symbol purple">📢</div>
               <div>
                 <strong>Maintenance Work</strong>
@@ -87,7 +105,7 @@ function RecentActivity({ user }) {
               </div>
               <span className="status new">New</span>
             </div>
-            <div className="activity-item">
+            <div className="activity-item clickable" {...rowInteraction(() => navigate("/notices"))}>
               <div className="activity-symbol green">📅</div>
               <div>
                 <strong>Society Meeting</strong>
@@ -95,7 +113,7 @@ function RecentActivity({ user }) {
                 <small>Clubhouse • 06:00 PM</small>
               </div>
             </div>
-            <div className="activity-item">
+            <div className="activity-item clickable" {...rowInteraction(() => navigate("/notices"))}>
               <div className="activity-symbol orange">⚡</div>
               <div>
                 <strong>Power Backup Test</strong>
@@ -116,7 +134,11 @@ function RecentActivity({ user }) {
           </div>
           {complaints.length > 0 ? (
             complaints.slice(0, 3).map((c, idx) => (
-              <div className="activity-item" key={c.id || idx}>
+              <div
+                className="activity-item clickable"
+                key={c.id || idx}
+                {...rowInteraction(() => navigate("/complaints", { state: { selectedId: c.id } }))}
+              >
                 <div className="activity-symbol orange">🔧</div>
                 <div>
                   <strong>{c.title}</strong>
@@ -129,7 +151,7 @@ function RecentActivity({ user }) {
               </div>
             ))
           ) : (
-            <div className="activity-item">
+            <div className="activity-item clickable" {...rowInteraction(() => navigate("/complaints"))}>
               <div className="activity-symbol green">✅</div>
               <div>
                 <strong>All Tasks Caught Up</strong>
@@ -148,7 +170,11 @@ function RecentActivity({ user }) {
 
           {bookings.length > 0 ? (
             bookings.map((b, idx) => (
-              <div className="booking-item" key={b.id || idx}>
+              <div
+                className="booking-item clickable"
+                key={b.id || idx}
+                {...rowInteraction(() => navigate("/facilities", { state: { facility: b.facility || b.facilityName } }))}
+              >
                 <div className="booking-image">
                   <img src={getAmenityImage(b.facility)} alt={b.facility || "Facility"} />
                 </div>
@@ -163,7 +189,7 @@ function RecentActivity({ user }) {
             ))
           ) : (
             <>
-              <div className="booking-item">
+              <div className="booking-item clickable" {...rowInteraction(() => navigate("/facilities"))}>
                 <div className="booking-image">
                   <img src={clubHouse} alt="Club House" />
                 </div>
@@ -173,7 +199,7 @@ function RecentActivity({ user }) {
                 </div>
                 <span className="status confirmed">Confirmed</span>
               </div>
-              <div className="booking-item">
+              <div className="booking-item clickable" {...rowInteraction(() => navigate("/facilities"))}>
                 <div className="booking-image">
                   <img src={swimmingPool} alt="Swimming Pool" />
                 </div>
@@ -183,7 +209,7 @@ function RecentActivity({ user }) {
                 </div>
                 <span className="status confirmed">Confirmed</span>
               </div>
-              <div className="booking-item">
+              <div className="booking-item clickable" {...rowInteraction(() => navigate("/facilities"))}>
                 <div className="booking-image">
                   <img src={communityHall} alt="Community Hall" />
                 </div>
@@ -214,7 +240,11 @@ function RecentActivity({ user }) {
               .join("")
               .toUpperCase();
             return (
-              <div className="visitor-item" key={v.id || idx}>
+              <div
+                className="visitor-item clickable"
+                key={v.id || idx}
+                {...rowInteraction(() => navigate("/visitors", { state: { selectedId: v.id } }))}
+              >
                 <div className="visitor-avatar">{initials}</div>
                 <div>
                   <strong>{v.name}</strong>
@@ -228,7 +258,7 @@ function RecentActivity({ user }) {
           })
         ) : (
           <>
-            <div className="visitor-item">
+            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
               <div className="visitor-avatar">RS</div>
               <div>
                 <strong>Rahul Sharma</strong>
@@ -236,7 +266,7 @@ function RecentActivity({ user }) {
               </div>
               <span className="status confirmed">Checked In</span>
             </div>
-            <div className="visitor-item">
+            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
               <div className="visitor-avatar">PP</div>
               <div>
                 <strong>Priya Patel</strong>
@@ -244,7 +274,7 @@ function RecentActivity({ user }) {
               </div>
               <span className="status confirmed">Checked In</span>
             </div>
-            <div className="visitor-item">
+            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
               <div className="visitor-avatar">AS</div>
               <div>
                 <strong>Amit Singh</strong>
@@ -252,7 +282,7 @@ function RecentActivity({ user }) {
               </div>
               <span className="status expected">Expected</span>
             </div>
-            <div className="visitor-item">
+            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
               <div className="visitor-avatar">AM</div>
               <div>
                 <strong>Amazon Delivery</strong>
@@ -268,6 +298,3 @@ function RecentActivity({ user }) {
 }
 
 export default RecentActivity;
-
-
-

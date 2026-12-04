@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import { getCachedData, setCachedData } from "../services/cache";
 import { ROLES } from "../config/access";
@@ -153,9 +154,16 @@ function Notices({ user: propUser }) {
     return user?.username ? `${user.username}${user.flat ? `_${user.flat}` : ""}` : (user?.email || user?.name || clientVoterTag);
   }, [user]);
 
+  const location = useLocation();
+  const targetSelectedId = location.state?.selectedId || null;
+
   const [notices, setNotices] = useState(() => getCachedData("notices", noticeSeed));
   const [selected, setSelected] = useState(() => {
     const list = getCachedData("notices", noticeSeed);
+    if (targetSelectedId) {
+      const hit = list.find((it) => it.id === targetSelectedId);
+      if (hit) return hit;
+    }
     return list[0] || null;
   });
   const [search, setSearch] = useState("");
@@ -221,12 +229,19 @@ function Notices({ user: propUser }) {
   };
 
   useEffect(() => {
+    if (targetSelectedId) {
+      setDetailClosed(false);
+    }
     apiRequest("/notices", { noCache: true })
       .then((items) => {
         if (Array.isArray(items)) {
           setNotices(items);
           setCachedData("notices", items);
           setSelected((prev) => {
+            if (targetSelectedId) {
+              const direct = items.find((it) => it.id === targetSelectedId);
+              if (direct) return direct;
+            }
             if (prev) {
               const matched = items.find((it) => it.id === prev.id);
               if (matched) return matched;
@@ -236,7 +251,7 @@ function Notices({ user: propUser }) {
         }
       })
       .catch(() => notify("Using offline notice data while the backend is unavailable."));
-  }, []);
+  }, [targetSelectedId]);
 
   const shown = useMemo(() => {
     return notices.filter((item) => {

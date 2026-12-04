@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import { getCachedData, setCachedData } from "../services/cache";
 import { formatPhone10, formatVehicleNumber, isValidPhone10, isValidVehicleNumber } from "../utils/validation";
@@ -25,9 +26,15 @@ import {
 const styleStatus = (value) => (value || "").toLowerCase().replaceAll(" ", "-");
 
 function Visitors({ user }) {
+  const location = useLocation();
+  const targetSelectedId = location.state?.selectedId || null;
   const [visitors, setVisitors] = useState(() => getCachedData("visitors", []));
   const [selected, setSelected] = useState(() => {
     const list = getCachedData("visitors", []);
+    if (targetSelectedId) {
+      const hit = list.find((it) => it.id === targetSelectedId);
+      if (hit) return hit;
+    }
     return list[0] || null;
   });
   const [search, setSearch] = useState("");
@@ -51,6 +58,10 @@ function Visitors({ user }) {
           setVisitors(items);
           setCachedData("visitors", items);
           setSelected((prev) => {
+            if (targetSelectedId) {
+              const direct = items.find((it) => it.id === targetSelectedId);
+              if (direct) return direct;
+            }
             if (prev) {
               const match = items.find((it) => it.id === prev.id);
               if (match) return match;
@@ -63,6 +74,9 @@ function Visitors({ user }) {
   };
 
   useEffect(() => {
+    if (targetSelectedId) {
+      setDetailClosed(false);
+    }
     loadVisitors();
     const interval = window.setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) loadVisitors();

@@ -835,6 +835,26 @@ a {
   border-bottom: none;
 }
 
+.activity-item.clickable,
+.booking-item.clickable,
+.visitor-item.clickable {
+  cursor: pointer;
+  border-radius: 10px;
+  padding: 12px 10px;
+  margin: 0 -10px;
+  transition: background 0.16s ease;
+}
+
+.activity-item.clickable:hover,
+.booking-item.clickable:hover,
+.visitor-item.clickable:hover,
+.activity-item.clickable:focus-visible,
+.booking-item.clickable:focus-visible,
+.visitor-item.clickable:focus-visible {
+  background: rgba(124, 78, 229, 0.14);
+  outline: none;
+}
+
 .activity-symbol,
 .booking-image,
 .visitor-avatar {
