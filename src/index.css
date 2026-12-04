@@ -82,7 +82,8 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #5b36d6, #6e46ee);
+  overflow: hidden;
+  background: transparent;
 }
 
 .logo-section h2 {
@@ -2694,8 +2695,8 @@ select option {
     align-items: center;
     justify-content: center;
     border-radius: 12px;
-    color: white;
-    background: linear-gradient(135deg, #6738dd, #5424c7);
+    overflow: hidden;
+    background: transparent;
   }
 
   .mobile-brand-copy {

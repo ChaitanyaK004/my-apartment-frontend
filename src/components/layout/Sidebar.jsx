@@ -23,6 +23,7 @@ import {
   Bell,
 } from "lucide-react";
 import { canOpen, MOBILE_NAV, ROLES } from "../../config/access";
+import ApartmentLogo from "../common/ApartmentLogo";
 
 const menuItems = [
   {
@@ -198,7 +199,7 @@ function Sidebar({ isMobileNavOpen, onMobileNavClose, user }) {
         <div className="logo-section">
 
           <div className="logo-icon">
-            <Building2 size={27} />
+            <ApartmentLogo size={47} />
           </div>
 
           <div>

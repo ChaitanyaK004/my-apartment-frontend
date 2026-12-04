@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { TYPE_STYLE, useNotifications } from "../../context/notifications";
 import { fmtDateTime, timeAgo } from "../../utils/image";
 import { canOpen } from "../../config/access";
+import ApartmentLogo from "../common/ApartmentLogo";
 
 function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
   const [showMenu, setShowMenu] = useState(false);
@@ -90,7 +91,7 @@ function Header({ isMobileNavOpen, onMobileNavToggle, user, onLogout }) {
               {isMobileNavOpen ? <X size={28} /> : <Menu size={28} />}
             </button>
             <div className="mobile-brand-icon">
-              <Building2 size={24} />
+              <ApartmentLogo size={42} />
             </div>
             <div className="mobile-brand-copy">
               <strong>My</strong>
