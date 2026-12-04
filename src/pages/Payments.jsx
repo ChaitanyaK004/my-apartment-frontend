@@ -143,11 +143,15 @@ export default function Payments({ user }) {
       })
       .catch(() => {});
 
-    apiRequest("/residents")
-      .then((data) => {
-        if (Array.isArray(data)) setResidentsList(data);
-      })
-      .catch(() => {});
+    if (isAdmin) {
+      apiRequest("/residents")
+        .then((data) => {
+          if (Array.isArray(data)) setResidentsList(data);
+        })
+        .catch(() => {});
+    } else {
+      setResidentsList([]);
+    }
   };
 
   useEffect(() => {

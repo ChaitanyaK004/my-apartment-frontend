@@ -192,7 +192,6 @@ export function prefetchAppData(role) {
   const endpoints = [
     "/complaints",
     "/notices",
-    "/facilities",
     "/facilities/bookings",
     "/parking",
     "/community/posts",

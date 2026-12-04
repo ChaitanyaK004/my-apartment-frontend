@@ -113,6 +113,7 @@ export default function Dashboard({ user }) {
         if (!active) return;
 
         const complaintsList = Array.isArray(complaintsData) ? complaintsData : [];
+        setCachedData("complaints", complaintsList);
         const openC = complaintsList.filter((c) => c.status !== "Resolved");
         const inProgC = complaintsList.filter((c) => c.status === "In Progress");
         const doneC = complaintsList.filter((c) => c.status === "Resolved");
