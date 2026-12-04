@@ -77,6 +77,8 @@ export default function Payments({ user }) {
   const [receiptModal, setReceiptModal] = useState(null);
   const [generateFlat, setGenerateFlat] = useState("A-1203");
   const [generateResident, setGenerateResident] = useState("Arjun Mehta");
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState("");
   const [residentsList, setResidentsList] = useState([]);
 
   const FLAT_RESIDENT_MAP = useMemo(() => {
@@ -98,7 +100,10 @@ export default function Payments({ user }) {
   const handleFlatChange = (e) => {
     const flat = e.target.value;
     setGenerateFlat(flat);
-    if (FLAT_RESIDENT_MAP[flat]) {
+    setGenerateError("");
+    if (flat === "ALL") {
+      setGenerateResident("All Society Residents");
+    } else if (FLAT_RESIDENT_MAP[flat]) {
       setGenerateResident(FLAT_RESIDENT_MAP[flat]);
     }
   };
@@ -516,14 +521,38 @@ export default function Payments({ user }) {
   // Admin Generate Maintenance Bill
   const generateBill = async (e) => {
     e.preventDefault();
+    setGenerateError("");
     const form = new FormData(e.currentTarget);
-    const flat = form.get("flat");
-    const resident = form.get("resident");
-    const month = form.get("month");
+    const flat = String(form.get("flat") || generateFlat || "").trim();
+    const resident = String(form.get("resident") || generateResident || "").trim();
+    const month = String(form.get("month") || "").trim();
     const amount = Number(form.get("amount")) || 4350;
-    const date = form.get("date") || new Date().toISOString().slice(0, 10);
+    const date = String(form.get("date") || "").trim() || new Date().toISOString().slice(0, 10);
 
+    setGenerating(true);
     try {
+      if (flat === "ALL") {
+        const targets = Object.entries(FLAT_RESIDENT_MAP).map(([f, r]) => ({ flat: f, resident: r }));
+        const res = await apiRequest("/payments/bulk", {
+          method: "POST",
+          body: JSON.stringify({ targets, month, amount, date }),
+        });
+        const created = Array.isArray(res?.items) ? res.items : [];
+        if (created.length) {
+          setPayments((prev) => {
+            const next = [...created, ...prev];
+            setCachedData("payments", next);
+            return next;
+          });
+          setSelected(created[0]);
+        }
+        setShowGenerate(false);
+        notify(`Generated ${created.length} maintenance bills (${money(amount)} each) for ${month}.`);
+        window.dispatchEvent(new CustomEvent("payments:updated", { detail: { action: "created", count: created.length } }));
+        apiRequest("/payments/summary", { noCache: true }).then(setSummary).catch(() => {});
+        return;
+      }
+
       const doc = await apiRequest("/payments", {
         method: "POST",
         body: JSON.stringify({
@@ -547,7 +576,10 @@ export default function Payments({ user }) {
       window.dispatchEvent(new CustomEvent("payments:updated", { detail: { action: "created", payment: doc } }));
       apiRequest("/payments/summary", { noCache: true }).then(setSummary).catch(() => {});
     } catch (err) {
+      setGenerateError(err.message || "Could not generate bill");
       notify(err.message);
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -1778,7 +1810,12 @@ export default function Payments({ user }) {
                 <X size={19} />
               </button>
             </div>
-            <p>Generate a new maintenance invoice for a resident flat.</p>
+            <p>Generate a new maintenance invoice for a resident flat or all flats.</p>
+            {generateError && (
+              <div style={{ margin: "10px 0 0", padding: "8px 10px", borderRadius: "8px", background: "rgba(220,38,38,0.16)", border: "1px solid rgba(248,113,113,0.4)", color: "#fecaca", fontSize: "12px" }}>
+                {generateError}
+              </div>
+            )}
 
             <label className="payment-form-label">
               <span>Flat Number</span>
@@ -1790,6 +1827,7 @@ export default function Payments({ user }) {
                 className="payment-form-input"
                 style={{ background: "#0b1a2f", color: "#edf3ff", border: "1px solid #305077", colorScheme: "dark" }}
               >
+                <option value="ALL">All Flats (Issue Monthly Bill to All Residents)</option>
                 {Object.keys(FLAT_RESIDENT_MAP).map((f) => (
                   <option key={f} value={f}>
                     Flat {f} ({FLAT_RESIDENT_MAP[f]})
@@ -1803,6 +1841,7 @@ export default function Payments({ user }) {
               <input
                 name="resident"
                 required
+                readOnly={generateFlat === "ALL"}
                 value={generateResident}
                 onChange={(e) => setGenerateResident(e.target.value)}
                 placeholder="Resident Full Name"
@@ -1849,10 +1888,12 @@ export default function Payments({ user }) {
             </label>
 
             <footer>
-              <button type="button" onClick={() => setShowGenerate(false)}>
+              <button type="button" onClick={() => setShowGenerate(false)} disabled={generating}>
                 Cancel
               </button>
-              <button className="payment-primary">Generate &amp; Issue Bill</button>
+              <button className="payment-primary" disabled={generating}>
+                {generating ? "Generating..." : generateFlat === "ALL" ? "Generate for All Flats" : "Generate & Issue Bill"}
+              </button>
             </footer>
           </form>
         </div>
