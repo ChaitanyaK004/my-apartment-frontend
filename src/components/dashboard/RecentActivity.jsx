@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import clubHouse from "../../assets/club house.jpeg";
 import swimmingPool from "../../assets/swimming pool.jpeg";
@@ -28,36 +28,64 @@ function RecentActivity({ user }) {
   const [bookings, setBookings] = useState([]);
   const [visitors, setVisitors] = useState([]);
   const [complaints, setComplaints] = useState([]);
+  const [loaded, setLoaded] = useState({ notices: false, bookings: false, visitors: false, complaints: false });
 
-  useEffect(() => {
+  const loadActivity = useCallback(() => {
     let active = true;
 
     apiRequest("/notices")
-      .then((data) => active && Array.isArray(data) && setNotices(data.slice(0, 3)))
-      .catch(() => {});
+      .then((data) => {
+        if (active && Array.isArray(data)) setNotices(data.slice(0, 3));
+      })
+      .catch(() => {})
+      .finally(() => active && setLoaded((s) => ({ ...s, notices: true })));
 
     if (role === ROLES.ADMIN || role === ROLES.RESIDENT) {
-      apiRequest("/facilities/bookings")
-        .then((data) => active && Array.isArray(data) && setBookings(data.slice(0, 3)))
-        .catch(() => {});
+      apiRequest("/facilities/bookings", { noCache: true })
+        .then((data) => {
+          if (active && Array.isArray(data)) {
+            const activeBookings = data.filter(
+              (b) => b.status !== "Rejected" && b.status !== "Cancelled"
+            );
+            setBookings(activeBookings.slice(0, 3));
+          }
+        })
+        .catch(() => {})
+        .finally(() => active && setLoaded((s) => ({ ...s, bookings: true })));
     }
 
     if (role !== ROLES.MAINTENANCE) {
-      apiRequest("/visitors")
-        .then((data) => active && Array.isArray(data) && setVisitors(data.slice(0, 4)))
-        .catch(() => {});
+      apiRequest("/visitors", { noCache: true })
+        .then((data) => {
+          if (active && Array.isArray(data)) setVisitors(data.slice(0, 4));
+        })
+        .catch(() => {})
+        .finally(() => active && setLoaded((s) => ({ ...s, visitors: true })));
     }
 
     if (role === ROLES.MAINTENANCE || role === ROLES.ADMIN) {
       apiRequest("/complaints")
-        .then((data) => active && Array.isArray(data) && setComplaints(data.slice(0, 4)))
-        .catch(() => {});
+        .then((data) => {
+          if (active && Array.isArray(data)) setComplaints(data.slice(0, 4));
+        })
+        .catch(() => {})
+        .finally(() => active && setLoaded((s) => ({ ...s, complaints: true })));
     }
 
     return () => {
       active = false;
     };
   }, [role]);
+
+  useEffect(() => {
+    const cleanup = loadActivity();
+    const onVisitorsUpdated = () => loadActivity();
+    window.addEventListener("visitors:updated", onVisitorsUpdated);
+    return () => {
+      cleanup?.();
+      window.removeEventListener("visitors:updated", onVisitorsUpdated);
+    };
+  }, [loadActivity]);
 
   // Helper for amenity images
   const getAmenityImage = (name) => {
@@ -95,33 +123,9 @@ function RecentActivity({ user }) {
             </div>
           ))
         ) : (
-          <>
-            <div className="activity-item clickable" {...rowInteraction(() => navigate("/notices"))}>
-              <div className="activity-symbol purple">📢</div>
-              <div>
-                <strong>Maintenance Work</strong>
-                <p>Water pipeline maintenance on Saturday</p>
-                <small>Society Notice • 10:00 AM</small>
-              </div>
-              <span className="status new">New</span>
-            </div>
-            <div className="activity-item clickable" {...rowInteraction(() => navigate("/notices"))}>
-              <div className="activity-symbol green">📅</div>
-              <div>
-                <strong>Society Meeting</strong>
-                <p>Monthly general body meeting</p>
-                <small>Clubhouse • 06:00 PM</small>
-              </div>
-            </div>
-            <div className="activity-item clickable" {...rowInteraction(() => navigate("/notices"))}>
-              <div className="activity-symbol orange">⚡</div>
-              <div>
-                <strong>Power Backup Test</strong>
-                <p>Diesel generator testing routine</p>
-                <small>Utility Block • 11:00 AM</small>
-              </div>
-            </div>
-          </>
+          <div className="activity-empty">
+            {loaded.notices ? "No recent notices." : "Loading notices..."}
+          </div>
         )}
       </div>
 
@@ -151,13 +155,8 @@ function RecentActivity({ user }) {
               </div>
             ))
           ) : (
-            <div className="activity-item clickable" {...rowInteraction(() => navigate("/complaints"))}>
-              <div className="activity-symbol green">✅</div>
-              <div>
-                <strong>All Tasks Caught Up</strong>
-                <p>No pending emergency tasks in queue</p>
-                <small>Maintenance Desk</small>
-              </div>
+            <div className="activity-empty">
+              {loaded.complaints ? "No assigned work orders." : "Loading work orders..."}
             </div>
           )}
         </div>
@@ -169,57 +168,32 @@ function RecentActivity({ user }) {
           </div>
 
           {bookings.length > 0 ? (
-            bookings.map((b, idx) => (
-              <div
-                className="booking-item clickable"
-                key={b.id || idx}
-                {...rowInteraction(() => navigate("/facilities", { state: { facility: b.facility || b.facilityName } }))}
-              >
-                <div className="booking-image">
-                  <img src={getAmenityImage(b.facility)} alt={b.facility || "Facility"} />
+            bookings.map((b, idx) => {
+              const facilityName = b.facilityName || b.facility || "Facility";
+              const slotLabel = b.timeSlot || b.slot || "Confirmed slot";
+              return (
+                <div
+                  className="booking-item clickable"
+                  key={b.id || idx}
+                  {...rowInteraction(() => navigate("/facilities", { state: { facility: facilityName } }))}
+                >
+                  <div className="booking-image">
+                    <img src={getAmenityImage(facilityName)} alt={facilityName} />
+                  </div>
+                  <div>
+                    <strong>{facilityName}</strong>
+                    <p>{b.date} • {slotLabel}</p>
+                  </div>
+                  <span className={`status ${b.status === "Approved" || b.status === "Confirmed" ? "confirmed" : "pending"}`}>
+                    {b.status || "Confirmed"}
+                  </span>
                 </div>
-                <div>
-                  <strong>{b.facility}</strong>
-                  <p>{b.date} • {b.slot || "Confirmed slot"}</p>
-                </div>
-                <span className={`status ${b.status === "Approved" ? "confirmed" : "pending"}`}>
-                  {b.status || "Confirmed"}
-                </span>
-              </div>
-            ))
+              );
+            })
           ) : (
-            <>
-              <div className="booking-item clickable" {...rowInteraction(() => navigate("/facilities"))}>
-                <div className="booking-image">
-                  <img src={clubHouse} alt="Club House" />
-                </div>
-                <div>
-                  <strong>Club House</strong>
-                  <p>Community Hall • 05:00 PM - 08:00 PM</p>
-                </div>
-                <span className="status confirmed">Confirmed</span>
-              </div>
-              <div className="booking-item clickable" {...rowInteraction(() => navigate("/facilities"))}>
-                <div className="booking-image">
-                  <img src={swimmingPool} alt="Swimming Pool" />
-                </div>
-                <div>
-                  <strong>Swimming Pool</strong>
-                  <p>Lap Pool • 07:00 AM - 08:00 AM</p>
-                </div>
-                <span className="status confirmed">Confirmed</span>
-              </div>
-              <div className="booking-item clickable" {...rowInteraction(() => navigate("/facilities"))}>
-                <div className="booking-image">
-                  <img src={communityHall} alt="Community Hall" />
-                </div>
-                <div>
-                  <strong>Badminton Court</strong>
-                  <p>Court 1 • 06:00 PM - 07:00 PM</p>
-                </div>
-                <span className="status pending">Pending</span>
-              </div>
-            </>
+            <div className="activity-empty">
+              {loaded.bookings ? "No upcoming bookings." : "Loading bookings..."}
+            </div>
           )}
         </div>
       )}
@@ -250,47 +224,16 @@ function RecentActivity({ user }) {
                   <strong>{v.name}</strong>
                   <p>Flat {v.flat} • {v.phone || v.purpose || "Visitor"}</p>
                 </div>
-                <span className={`status ${v.status === "Inside" || v.status === "Approved" ? "confirmed" : "expected"}`}>
+                <span className={`status ${v.status === "Inside" || v.status === "Approved" || v.status === "Checked In" ? "confirmed" : "expected"}`}>
                   {v.status || "Expected"}
                 </span>
               </div>
             );
           })
         ) : (
-          <>
-            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
-              <div className="visitor-avatar">RS</div>
-              <div>
-                <strong>Rahul Sharma</strong>
-                <p>Flat B-304 • 10:30 AM</p>
-              </div>
-              <span className="status confirmed">Checked In</span>
-            </div>
-            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
-              <div className="visitor-avatar">PP</div>
-              <div>
-                <strong>Priya Patel</strong>
-                <p>Flat C-502 • 11:15 AM</p>
-              </div>
-              <span className="status confirmed">Checked In</span>
-            </div>
-            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
-              <div className="visitor-avatar">AS</div>
-              <div>
-                <strong>Amit Singh</strong>
-                <p>Flat A-1203 • 02:20 PM</p>
-              </div>
-              <span className="status expected">Expected</span>
-            </div>
-            <div className="visitor-item clickable" {...rowInteraction(() => navigate("/visitors"))}>
-              <div className="visitor-avatar">AM</div>
-              <div>
-                <strong>Amazon Delivery</strong>
-                <p>Flat A-1203 • 03:00 PM</p>
-              </div>
-              <span className="status expected">Expected</span>
-            </div>
-          </>
+          <div className="activity-empty">
+            {loaded.visitors ? "No visitors recorded." : "Loading visitors..."}
+          </div>
         )}
       </div>
     </div>

@@ -855,6 +855,16 @@ a {
   outline: none;
 }
 
+.activity-empty {
+  padding: 26px 12px;
+  text-align: center;
+  color: #7d92b0;
+  font-size: 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(125, 146, 176, 0.22);
+  background: rgba(11, 21, 38, 0.35);
+}
+
 .activity-symbol,
 .booking-image,
 .visitor-avatar {

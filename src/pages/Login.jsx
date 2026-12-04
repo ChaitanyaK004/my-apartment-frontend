@@ -114,17 +114,6 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
       <AuthIntro />
 
       <section className="login-panel">
-        <div className="login-panel-topbar">
-          <button
-            type="button"
-            className="login-server-pill-btn"
-            onClick={() => setShowServerModal(true)}
-            title="Configure Server Connection"
-          >
-            <Server size={14} />
-            <span>Server: <strong>{getServerLabel()}</strong></span>
-          </button>
-        </div>
         <div className="login-welcome-note-wrap">
           <span className="login-welcome-line" />
           <p className="login-welcome-note">WELCOME TO OUR COMMUNITY</p>
@@ -144,23 +133,6 @@ export default function Login({ onLogin, notice = "", defaultLogin = "" }) {
           <div className="login-card-heading">
             <h2>Welcome Back</h2>
             <p>Select your role and login to access your portal</p>
-          </div>
-
-          <div className="login-server-status-bar">
-            <div className="login-server-info">
-              <span className="login-server-dot" />
-              <span className="login-server-label">Server:</span>
-              <strong className="login-server-name">{getServerLabel()}</strong>
-            </div>
-            <button
-              type="button"
-              className="login-server-change-btn"
-              onClick={() => setShowServerModal(true)}
-              title="Change server connection"
-            >
-              <Server size={12} />
-              <span>Configure</span>
-            </button>
           </div>
 
           <div className="login-roles-header">

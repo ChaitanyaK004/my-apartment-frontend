@@ -29,6 +29,17 @@ import { getCachedData, setCachedData, invalidateCache } from "../services/cache
 
 const money = (amount) => `₹${(amount || 0).toLocaleString("en-IN")}`;
 
+const dedupeById = (list) => {
+  const seen = new Set();
+  return list.filter((it) => {
+    const key = it?.id;
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 const statusClass = (status) => {
   if (!status) return "pending";
   return status.toLowerCase().replace(/\s+/g, "-");
@@ -540,7 +551,7 @@ export default function Payments({ user }) {
         const created = Array.isArray(res?.items) ? res.items : [];
         if (created.length) {
           setPayments((prev) => {
-            const next = [...created, ...prev];
+            const next = dedupeById([...created, ...prev]);
             setCachedData("payments", next);
             return next;
           });
@@ -566,7 +577,7 @@ export default function Payments({ user }) {
         }),
       });
       setPayments((prev) => {
-        const next = [doc, ...prev];
+        const next = dedupeById([doc, ...prev]);
         setCachedData("payments", next);
         return next;
       });
