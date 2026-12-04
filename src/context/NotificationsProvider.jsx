@@ -161,6 +161,11 @@ export default function NotificationsProvider({ user, children }) {
       window.dispatchEvent(new CustomEvent("visitors:updated", { detail: data }));
     };
 
+    const onUtilitiesUpdated = (data) => {
+      invalidateCache("utilities_metrics");
+      window.dispatchEvent(new CustomEvent("utilities:updated", { detail: data }));
+    };
+
     const onEmergencyBroadcast = (data) => {
       if (data?.id) dismissedEmergencies.current.delete(data.id);
       if (data?.incidentId) dismissedEmergencies.current.delete(data.incidentId);
@@ -227,6 +232,7 @@ export default function NotificationsProvider({ user, children }) {
             if (event === "emergency_resolved" && data) onEmergencyResolved(JSON.parse(data));
             if (event === "parking_updated" && data) onParkingUpdated(JSON.parse(data));
             if (event === "visitors_updated" && data) onVisitorsUpdated(JSON.parse(data));
+            if (event === "utilities_updated" && data) onUtilitiesUpdated(JSON.parse(data));
           }
         }
       } catch {

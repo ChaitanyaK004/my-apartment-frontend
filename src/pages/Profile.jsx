@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bell, Car, CheckCircle2, Edit3, Home, KeyRound, Mail, Phone, Plus, ShieldCheck, Trash2, Users, X } from "lucide-react";
+import { Bell, Car, CheckCircle2, Edit3, Eye, EyeOff, Home, KeyRound, Mail, Phone, Plus, ShieldCheck, Trash2, Users, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../services/api";
+import { PASSWORD_RULES } from "../utils/validation";
 import "./Profile.css";
 
 export default function Profile({ user, onUserUpdate }) {
@@ -13,7 +14,26 @@ export default function Profile({ user, onUserUpdate }) {
   const [editing, setEditing] = useState(false);
   const [showMember, setShowMember] = useState(false);
   const [deleteMemberTarget, setDeleteMemberTarget] = useState(null);
+  const [showNotifModal, setShowNotifModal] = useState(false);
+  const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [notice, setNotice] = useState("");
+  const prefsStorageKey = `smartSociety_notifPrefs_${user?.username || user?.email || user?.flat || "default"}`;
+  const [notifPrefs, setNotifPrefs] = useState(() => {
+    const defaults = { complaints: true, payments: true, visitors: true, notices: true, emergency: true };
+    if (user?.notificationPrefs && typeof user.notificationPrefs === "object") {
+      return { ...defaults, ...user.notificationPrefs };
+    }
+    try {
+      const saved = localStorage.getItem(prefsStorageKey);
+      if (saved) return { ...defaults, ...JSON.parse(saved) };
+    } catch {}
+    return defaults;
+  });
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [pwShow, setPwShow] = useState({ current: false, next: false, confirm: false });
+  const [pwError, setPwError] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
   const [profile, setProfile] = useState(() => ({
     name: user?.name || (isStaff ? (isSecurity ? "Security Officer" : "Maintenance Officer") : "Resident"),
     phone: user?.phone || "+91 98765 43210",
@@ -142,6 +162,64 @@ export default function Profile({ user, onUserUpdate }) {
       toast("Profile details saved to server.");
     } catch (err) {
       toast(err.message);
+    }
+  };
+
+  const handleSaveNotifPrefs = async (event) => {
+    event.preventDefault();
+    try {
+      localStorage.setItem(prefsStorageKey, JSON.stringify(notifPrefs));
+    } catch {}
+    setSavingPrefs(true);
+    try {
+      const res = await apiRequest("/auth/me", {
+        method: "PATCH",
+        body: JSON.stringify({ notificationPrefs: notifPrefs }),
+      });
+      if (res?.user) onUserUpdate?.(res.user);
+      setShowNotifModal(false);
+      toast("Notification preferences saved.");
+    } catch (err) {
+      toast(err.message || "Could not save notification preferences.");
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleChangePassword = async (event) => {
+    event.preventDefault();
+    setPwError("");
+    const currentPassword = String(pwForm.currentPassword || "");
+    const newPassword = String(pwForm.newPassword || "");
+    const confirmPassword = String(pwForm.confirmPassword || "");
+
+    if (!currentPassword) {
+      setPwError("Enter your current password.");
+      return;
+    }
+    const unmet = PASSWORD_RULES.filter(([, test]) => !test(newPassword)).map(([label]) => label);
+    if (unmet.length) {
+      setPwError(`New password requires: ${unmet.join(", ")}.`);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError("New password and confirm password do not match.");
+      return;
+    }
+
+    setSavingPw(true);
+    try {
+      await apiRequest("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+      });
+      setShowSecurityModal(false);
+      setPwForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      toast("Password updated successfully.");
+    } catch (err) {
+      setPwError(err.message || "Could not update password.");
+    } finally {
+      setSavingPw(false);
     }
   };
 
@@ -318,7 +396,7 @@ export default function Profile({ user, onUserUpdate }) {
               <h2>Account settings</h2>
             </div>
           </header>
-          <button onClick={() => toast("Notification preferences opened.")}>
+          <button type="button" onClick={() => setShowNotifModal(true)}>
             <Bell />
             <span>
               <b>Notifications</b>
@@ -326,7 +404,14 @@ export default function Profile({ user, onUserUpdate }) {
             </span>
             <span>›</span>
           </button>
-          <button onClick={() => toast("Contact Admin to change password.")}>
+          <button
+            type="button"
+            onClick={() => {
+              setPwForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+              setPwError("");
+              setShowSecurityModal(true);
+            }}
+          >
             <KeyRound />
             <span>
               <b>Security</b>
@@ -497,6 +582,120 @@ export default function Profile({ user, onUserUpdate }) {
               </button>
             </footer>
           </div>
+        </div>
+      )}
+
+      {showNotifModal && (
+        <div className="profile-modal-backdrop" style={{ zIndex: 9999 }} onClick={() => setShowNotifModal(false)}>
+          <form className="profile-modal" onClick={(e) => e.stopPropagation()} onSubmit={handleSaveNotifPrefs}>
+            <div>
+              <h2>Notification preferences</h2>
+              <button type="button" onClick={() => setShowNotifModal(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <p className="profile-modal-sub">Choose which real-time alerts and reminders you want to receive.</p>
+            <div className="profile-pref-list">
+              {[
+                ["complaints", "Complaints & Maintenance", "Ticket updates and technician assignments"],
+                ["payments", "Bills & Payments", "Due reminders and verified receipt notices"],
+                ["visitors", "Visitor Gate Alerts", "Guest approvals, check-ins, and check-outs"],
+                ["notices", "Notices & Polls", "Society announcements and community votes"],
+                ["emergency", "Emergency Security Alerts", "Urgent SOS broadcasts and safety alerts"],
+              ].map(([key, title, desc]) => (
+                <label className="profile-pref-row" key={key}>
+                  <div>
+                    <b>{title}</b>
+                    <small>{desc}</small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(notifPrefs[key])}
+                    onChange={(e) => setNotifPrefs((prev) => ({ ...prev, [key]: e.target.checked }))}
+                  />
+                </label>
+              ))}
+            </div>
+            <footer>
+              <button type="button" onClick={() => setShowNotifModal(false)}>
+                Cancel
+              </button>
+              <button type="submit" disabled={savingPrefs}>
+                {savingPrefs ? "Saving..." : "Save preferences"}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
+
+      {showSecurityModal && (
+        <div className="profile-modal-backdrop" style={{ zIndex: 9999 }} onClick={() => setShowSecurityModal(false)}>
+          <form className="profile-modal" onClick={(e) => e.stopPropagation()} onSubmit={handleChangePassword}>
+            <div>
+              <h2>Security &amp; Login</h2>
+              <button type="button" onClick={() => setShowSecurityModal(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="profile-security-meta">
+              <span>Account: <b>{user?.username || profile.email || "user"}</b></span>
+              <span>Role: <b>{user?.role || "Resident"}</b></span>
+            </div>
+            {pwError && <div className="profile-modal-error">{pwError}</div>}
+            <label>
+              Current password
+              <div className="profile-pw-input">
+                <input
+                  type={pwShow.current ? "text" : "password"}
+                  value={pwForm.currentPassword}
+                  onChange={(e) => setPwForm((f) => ({ ...f, currentPassword: e.target.value }))}
+                  placeholder="Enter current password"
+                  required
+                />
+                <button type="button" onClick={() => setPwShow((s) => ({ ...s, current: !s.current }))} aria-label="Toggle current password">
+                  {pwShow.current ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </label>
+            <label>
+              New password
+              <div className="profile-pw-input">
+                <input
+                  type={pwShow.next ? "text" : "password"}
+                  value={pwForm.newPassword}
+                  onChange={(e) => setPwForm((f) => ({ ...f, newPassword: e.target.value }))}
+                  placeholder="Min 8 chars, upper, lower, number, symbol"
+                  required
+                />
+                <button type="button" onClick={() => setPwShow((s) => ({ ...s, next: !s.next }))} aria-label="Toggle new password">
+                  {pwShow.next ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </label>
+            <label>
+              Confirm new password
+              <div className="profile-pw-input">
+                <input
+                  type={pwShow.confirm ? "text" : "password"}
+                  value={pwForm.confirmPassword}
+                  onChange={(e) => setPwForm((f) => ({ ...f, confirmPassword: e.target.value }))}
+                  placeholder="Re-enter new password"
+                  required
+                />
+                <button type="button" onClick={() => setPwShow((s) => ({ ...s, confirm: !s.confirm }))} aria-label="Toggle confirm password">
+                  {pwShow.confirm ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </label>
+            <footer>
+              <button type="button" onClick={() => setShowSecurityModal(false)}>
+                Cancel
+              </button>
+              <button type="submit" disabled={savingPw}>
+                {savingPw ? "Updating..." : "Update password"}
+              </button>
+            </footer>
+          </form>
         </div>
       )}
     </div>

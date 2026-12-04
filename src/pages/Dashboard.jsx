@@ -15,6 +15,7 @@ import {
   Clock,
   CheckCircle2,
   LogOut,
+  X,
 } from "lucide-react";
 import StatCard from "../components/dashboard/StatCard";
 import UsageCard from "../components/dashboard/UsageCard";
@@ -28,6 +29,17 @@ import { canOpen, ROLES } from "../config/access";
 import { useNotifications } from "../context/notifications";
 import { isAdminOrSecurityRole, resolveSocietyEmergency } from "../utils/emergencySync";
 import { getInitialWeather, loadLiveWeather } from "../utils/weather";
+
+const DEFAULT_UTILITIES = {
+  energyPercent: 62,
+  energyKwh: 186,
+  energyLabel: "Moderate Usage",
+  lastMonthEnergyPercent: 58,
+  waterPercent: 45,
+  waterKl: 8.2,
+  waterLabel: "Efficient Usage",
+  lastMonthWaterPercent: 49,
+};
 
 function getGreeting(date) {
   const hour = date.getHours();
@@ -46,6 +58,10 @@ export default function Dashboard({ user }) {
   const [weather, setWeather] = useState(() => getInitialWeather());
   const [dutyStatus, setDutyStatus] = useState("Available");
   const [dutyToast, setDutyToast] = useState("");
+  const [utilities, setUtilities] = useState(() => getCachedData("utilities_metrics", DEFAULT_UTILITIES));
+  const [showUtilityModal, setShowUtilityModal] = useState(false);
+  const [utilityForm, setUtilityForm] = useState(DEFAULT_UTILITIES);
+  const [savingUtilities, setSavingUtilities] = useState(false);
 
   const [stats, setStats] = useState(() =>
     getCachedData("dashboard_stats", {
@@ -183,16 +199,45 @@ export default function Dashboard({ user }) {
     };
 
     fetchStats();
+    const fetchUtilities = () => {
+      apiRequest("/utilities")
+        .then((u) => {
+          if (active && u && typeof u === "object") {
+            const next = { ...DEFAULT_UTILITIES, ...u };
+            setUtilities(next);
+            setCachedData("utilities_metrics", next);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchUtilities();
+    const onUtilitiesUpdated = (e) => {
+      if (e?.detail && typeof e.detail === "object") {
+        const next = { ...DEFAULT_UTILITIES, ...e.detail };
+        setUtilities(next);
+        setCachedData("utilities_metrics", next);
+      } else {
+        fetchUtilities();
+      }
+    };
+    window.addEventListener("utilities:updated", onUtilitiesUpdated);
     const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && !document.hidden) fetchStats();
+      if (typeof document !== "undefined" && !document.hidden) {
+        fetchStats();
+        fetchUtilities();
+      }
     }, 20000);
-    const onFocus = () => fetchStats();
+    const onFocus = () => {
+      fetchStats();
+      fetchUtilities();
+    };
     window.addEventListener("focus", onFocus);
 
     return () => {
       active = false;
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("utilities:updated", onUtilitiesUpdated);
     };
   }, [role]);
 
@@ -200,6 +245,54 @@ export default function Dashboard({ user }) {
     setDutyStatus(status);
     setDutyToast(`Duty status updated to: ${status}`);
     setTimeout(() => setDutyToast(""), 3000);
+  };
+
+  const openUtilityModal = () => {
+    setUtilityForm({ ...DEFAULT_UTILITIES, ...utilities });
+    setShowUtilityModal(true);
+  };
+
+  const handleSaveUtilities = async (event) => {
+    event.preventDefault();
+    const energyPercent = Math.max(0, Math.min(100, Math.round(Number(utilityForm.energyPercent) || 0)));
+    const waterPercent = Math.max(0, Math.min(100, Math.round(Number(utilityForm.waterPercent) || 0)));
+    const payload = {
+      energyPercent,
+      energyKwh: Math.max(0, Number(utilityForm.energyKwh) || 0),
+      energyLabel: String(utilityForm.energyLabel || "").trim() || (energyPercent < 45 ? "Low Usage" : energyPercent <= 75 ? "Moderate Usage" : "High Usage"),
+      lastMonthEnergyPercent: Math.max(0, Math.min(100, Math.round(Number(utilityForm.lastMonthEnergyPercent) || 0))),
+      waterPercent,
+      waterKl: Math.max(0, Number(utilityForm.waterKl) || 0),
+      waterLabel: String(utilityForm.waterLabel || "").trim() || (waterPercent < 60 ? "Efficient Usage" : waterPercent <= 80 ? "Moderate Usage" : "High Usage"),
+      lastMonthWaterPercent: Math.max(0, Math.min(100, Math.round(Number(utilityForm.lastMonthWaterPercent) || 0))),
+    };
+
+    const optimistic = { ...utilities, ...payload };
+    setUtilities(optimistic);
+    setCachedData("utilities_metrics", optimistic);
+    window.dispatchEvent(new CustomEvent("utilities:updated", { detail: optimistic }));
+    setShowUtilityModal(false);
+    setSavingUtilities(true);
+    setDutyToast("Energy & Water usage updated.");
+    window.setTimeout(() => setDutyToast(""), 3000);
+
+    try {
+      const saved = await apiRequest("/utilities", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      if (saved && typeof saved === "object") {
+        const merged = { ...DEFAULT_UTILITIES, ...saved };
+        setUtilities(merged);
+        setCachedData("utilities_metrics", merged);
+        window.dispatchEvent(new CustomEvent("utilities:updated", { detail: merged }));
+      }
+    } catch (err) {
+      setDutyToast(err.message || "Could not save utility settings");
+      window.setTimeout(() => setDutyToast(""), 3500);
+    } finally {
+      setSavingUtilities(false);
+    }
   };
 
   // 1. Role configurations
@@ -738,8 +831,26 @@ export default function Dashboard({ user }) {
               </>
             ) : (
               <>
-                <UsageCard title="Energy Usage" percentage={62} description="Moderate Usage" type="energy" />
-                <UsageCard title="Water Usage" percentage={45} description="Efficient Usage" type="water" />
+                <UsageCard
+                  title="Energy Usage"
+                  percentage={utilities.energyPercent}
+                  lastMonthPercentage={utilities.lastMonthEnergyPercent}
+                  readingText={`${utilities.energyKwh ?? 186} kWh`}
+                  description={utilities.energyLabel || "Moderate Usage"}
+                  type="energy"
+                  canEdit={role === ROLES.ADMIN}
+                  onEdit={openUtilityModal}
+                />
+                <UsageCard
+                  title="Water Usage"
+                  percentage={utilities.waterPercent}
+                  lastMonthPercentage={utilities.lastMonthWaterPercent}
+                  readingText={`${utilities.waterKl ?? 8.2} kL`}
+                  description={utilities.waterLabel || "Efficient Usage"}
+                  type="water"
+                  canEdit={role === ROLES.ADMIN}
+                  onEdit={openUtilityModal}
+                />
               </>
             )}
           </section>
@@ -751,6 +862,122 @@ export default function Dashboard({ user }) {
 
       {/* OPERATIONS PANEL: Security, Maintenance, and Announcements */}
       <OperationsPanel user={user} />
+
+      {showUtilityModal && role === ROLES.ADMIN && (
+        <div className="profile-modal-backdrop" style={{ zIndex: 9999 }} onClick={() => setShowUtilityModal(false)}>
+          <form
+            className="utility-modal profile-modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveUtilities}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h2 style={{ margin: 0 }}>Energy &amp; Water Usage</h2>
+                <p style={{ margin: "4px 0 0", fontSize: "11px", color: "#9fb2cc" }}>
+                  Configure live society meter metrics shown on Dashboard &amp; Reports
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowUtilityModal(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginTop: "10px" }}>
+              <label>
+                Energy Usage (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={utilityForm.energyPercent}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, energyPercent: e.target.value }))}
+                  required
+                />
+              </label>
+              <label>
+                Energy Meter (kWh)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={utilityForm.energyKwh}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, energyKwh: e.target.value }))}
+                />
+              </label>
+              <label>
+                Last Month Energy (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={utilityForm.lastMonthEnergyPercent}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, lastMonthEnergyPercent: e.target.value }))}
+                />
+              </label>
+              <label>
+                Energy Status Label
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={utilityForm.energyLabel}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, energyLabel: e.target.value }))}
+                  placeholder="Moderate Usage"
+                />
+              </label>
+              <label>
+                Water Usage (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={utilityForm.waterPercent}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, waterPercent: e.target.value }))}
+                  required
+                />
+              </label>
+              <label>
+                Water Volume (kL)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={utilityForm.waterKl}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, waterKl: e.target.value }))}
+                />
+              </label>
+              <label>
+                Last Month Water (%)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={utilityForm.lastMonthWaterPercent}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, lastMonthWaterPercent: e.target.value }))}
+                />
+              </label>
+              <label>
+                Water Status Label
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={utilityForm.waterLabel}
+                  onChange={(e) => setUtilityForm((f) => ({ ...f, waterLabel: e.target.value }))}
+                  placeholder="Efficient Usage"
+                />
+              </label>
+            </div>
+
+            <footer>
+              <button type="button" onClick={() => setShowUtilityModal(false)}>
+                Cancel
+              </button>
+              <button type="submit" disabled={savingUtilities}>
+                {savingUtilities ? "Saving..." : "Save usage"}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

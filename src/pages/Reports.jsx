@@ -45,6 +45,14 @@ export default function Reports() {
   const [securityStats, setSecurityStats] = useState(() =>
     getCachedData("reports_security_stats", { visitorsInside: 15, pendingVisitors: 3, totalToday: 18 })
   );
+  const [utilities, setUtilities] = useState(() =>
+    getCachedData("utilities_metrics", {
+      energyPercent: 62,
+      lastMonthEnergyPercent: 58,
+      waterPercent: 45,
+      lastMonthWaterPercent: 49,
+    })
+  );
 
   useEffect(() => {
     // 1. Fetch real residents count
@@ -113,6 +121,28 @@ export default function Reports() {
         }
       })
       .catch(() => {});
+
+    const fetchUtilities = () => {
+      apiRequest("/utilities")
+        .then((u) => {
+          if (u && typeof u === "object") {
+            setUtilities(u);
+            setCachedData("utilities_metrics", u);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchUtilities();
+    const onUtilitiesUpdated = (e) => {
+      if (e?.detail && typeof e.detail === "object") {
+        setUtilities(e.detail);
+        setCachedData("utilities_metrics", e.detail);
+      } else {
+        fetchUtilities();
+      }
+    };
+    window.addEventListener("utilities:updated", onUtilitiesUpdated);
+    return () => window.removeEventListener("utilities:updated", onUtilitiesUpdated);
   }, []);
 
   const totalComplaints = complaintStats.resolved + complaintStats.progress + complaintStats.pending || 1;
@@ -368,25 +398,25 @@ export default function Reports() {
             copy="Resource usage compared with last month."
           />
           <div className="usage-overview">
-            <Usage icon={<Zap />} label="Energy Usage" value="62%" color="energy" />
-            <Usage icon={<Droplets />} label="Water Usage" value="45%" color="water" />
+            <Usage icon={<Zap />} label="Energy Usage" value={`${utilities.energyPercent ?? 62}%`} color="energy" />
+            <Usage icon={<Droplets />} label="Water Usage" value={`${utilities.waterPercent ?? 45}%`} color="water" />
           </div>
           <div className="usage-history">
             <div>
-              <span>May Energy</span>
-              <b>62%</b>
+              <span>This Month Energy</span>
+              <b>{utilities.energyPercent ?? 62}%</b>
             </div>
             <div>
-              <span>April Energy</span>
-              <b>58%</b>
+              <span>Last Month Energy</span>
+              <b>{utilities.lastMonthEnergyPercent ?? 58}%</b>
             </div>
             <div>
-              <span>May Water</span>
-              <b>45%</b>
+              <span>This Month Water</span>
+              <b>{utilities.waterPercent ?? 45}%</b>
             </div>
             <div>
-              <span>April Water</span>
-              <b>49%</b>
+              <span>Last Month Water</span>
+              <b>{utilities.lastMonthWaterPercent ?? 49}%</b>
             </div>
           </div>
         </section>

@@ -195,6 +195,7 @@ export function prefetchAppData(role) {
     "/facilities/bookings",
     "/parking",
     "/community/posts",
+    "/utilities",
   ];
   if (!isMaint) {
     endpoints.push("/security/summary", "/security/staff", "/visitors");
