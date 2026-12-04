@@ -93,22 +93,43 @@ export default function Payments({ user }) {
   const [residentsList, setResidentsList] = useState([]);
 
   const FLAT_RESIDENT_MAP = useMemo(() => {
-    const map = {
-      "A-1203": "Arjun Mehta",
-      "B-304": "Rahul Sharma",
-      "C-502": "Priya Patel",
-      "D-204": "Amit Singh",
-      "A-1102": "Sneha Pillai",
-    };
-    residentsList.forEach((r) => {
-      if (r.flat && r.name) {
-        map[r.flat] = r.name;
-      }
-    });
+    const map = {};
+    if (residentsList.length > 0) {
+      residentsList.forEach((r) => {
+        if (r.flat && r.name) {
+          map[String(r.flat).trim().toUpperCase()] = r.name;
+        }
+      });
+    } else {
+      Object.assign(map, {
+        "A-1203": "Arjun",
+        "B-304": "Rahul Sharma",
+        "C-502": "Priya Patel",
+        "D-204": "Amit Singh",
+        "A-1102": "Sneha Pillai",
+      });
+    }
     return map;
   }, [residentsList]);
 
+  useEffect(() => {
+    if (generateFlat !== "ALL" && FLAT_RESIDENT_MAP[generateFlat]) {
+      setGenerateResident(FLAT_RESIDENT_MAP[generateFlat]);
+    }
+  }, [FLAT_RESIDENT_MAP, generateFlat]);
+
   const handleFlatChange = (e) => {
+    const flat = e.target.value;
+    setGenerateFlat(flat);
+    setGenerateError("");
+    if (flat === "ALL") {
+      setGenerateResident("All Society Residents");
+    } else if (FLAT_RESIDENT_MAP[flat]) {
+      setGenerateResident(FLAT_RESIDENT_MAP[flat]);
+    }
+  };
+
+  const handleResidentSelect = (e) => {
     const flat = e.target.value;
     setGenerateFlat(flat);
     setGenerateError("");
@@ -1848,17 +1869,21 @@ export default function Payments({ user }) {
             </label>
 
             <label className="payment-form-label">
-              <span>Resident Name</span>
-              <input
-                name="resident"
-                required
-                readOnly={generateFlat === "ALL"}
-                value={generateResident}
-                onChange={(e) => setGenerateResident(e.target.value)}
-                placeholder="Resident Full Name"
+              <span>Resident Name (Name &amp; Flat No)</span>
+              <select
+                value={generateFlat}
+                onChange={handleResidentSelect}
                 className="payment-form-input"
                 style={{ background: "#0b1a2f", color: "#edf3ff", border: "1px solid #305077", colorScheme: "dark" }}
-              />
+              >
+                <option value="ALL">All Residents — All Flats</option>
+                {Object.entries(FLAT_RESIDENT_MAP).map(([f, rName]) => (
+                  <option key={f} value={f}>
+                    {rName} — Flat {f}
+                  </option>
+                ))}
+              </select>
+              <input type="hidden" name="resident" value={generateResident} />
             </label>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginTop: "14px" }}>
